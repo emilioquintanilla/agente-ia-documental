@@ -60,7 +60,7 @@ jobs:
           # 2. Verificar que el tag realmente exista en origin ANTES de conectar por SSH
           if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
             echo "::error::El tag '$tag' no existe en origin. Tags recientes disponibles:"
-            git ls-remote --tags --refs --sort=-creatordate origin | awk '{sub("refs/tags/", "", $2); print "  - " $2}' | head -n 15
+            git ls-remote --tags --refs --sort=-version:refname origin | awk 'NR <= 15 {sub("refs/tags/", "", $2); print "  - " $2}'
             exit 1
           fi
 
@@ -141,7 +141,7 @@ jobs:
 
           case "$APP_DIR" in
             "~") APP_DIR="$HOME" ;;
-            "~/"*) APP_DIR="${HOME}/${APP_DIR#~/}" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
           esac
 
           if [ ! -d "$APP_DIR" ] || [ ! -d "$APP_DIR/.git" ]; then
@@ -213,7 +213,7 @@ jobs:
           APP_DIR="$1"
           case "$APP_DIR" in
             "~") APP_DIR="$HOME" ;;
-            "~/"*) APP_DIR="${HOME}/${APP_DIR#~/}" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
           esac
           cd "$APP_DIR"
           STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio ps

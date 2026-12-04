@@ -66,6 +66,7 @@ ALLOWLIST = [
 
 PLACEHOLDERS = {
     "GOOGLE_TOKEN_ENCRYPTION_KEY": "change-me-with-a-long-random-secret",
+    "GROQ_CHAT_MODEL": "openai/gpt-oss-20b",
 }
 
 

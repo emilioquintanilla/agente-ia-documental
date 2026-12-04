@@ -120,7 +120,7 @@ jobs:
           commit_short="$(git rev-parse --short HEAD)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a -- "$BACKUP_TAG" -m "Respaldo automático previo a despliegue en AWS Lightsail ($BACKUP_TAG, commit $commit_short)"
+          git tag -a -m "Respaldo automático previo a despliegue en AWS Lightsail ($BACKUP_TAG, commit $commit_short)" -- "$BACKUP_TAG"
           git push origin "refs/tags/$BACKUP_TAG"
           echo "Tag '$BACKUP_TAG' creado y publicado en origin sobre $commit_short."
           {
@@ -178,7 +178,7 @@ jobs:
 
           case "$APP_DIR" in
             "~") APP_DIR="$HOME" ;;
-            "~/"*) APP_DIR="${HOME}/${APP_DIR#~/}" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
           esac
 
           if [ ! -d "$APP_DIR" ] || [ ! -d "$APP_DIR/.git" ]; then
@@ -250,7 +250,7 @@ jobs:
           APP_DIR="$1"
           case "$APP_DIR" in
             "~") APP_DIR="$HOME" ;;
-            "~/"*) APP_DIR="${HOME}/${APP_DIR#~/}" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
           esac
           cd "$APP_DIR"
           STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio ps

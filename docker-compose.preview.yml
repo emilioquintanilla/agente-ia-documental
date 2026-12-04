@@ -28,7 +28,7 @@ services:
   knowledge-studio-service:
     profiles: ["studio"]
     environment:
-      STUDIO_ENABLED: ${STUDIO_ENABLED:-true}
+      STUDIO_ENABLED: "true"
       GROQ_API_KEY: ${GROQ_API_KEY:-}
 
   preview-gateway:
