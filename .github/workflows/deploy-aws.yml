@@ -219,7 +219,7 @@ jobs:
           fi
 
           echo "==> Reconstruyendo y levantando servicios (preservando .env y volúmenes Docker)..."
-          BUILDX_BAKE_ENTITLEMENTS_FS=0 COMPOSE_BAKE=false STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
+          BUILDX_BAKE_ENTITLEMENTS_FS=0 COMPOSE_BAKE=false STUDIO_ENABLED=true docker compose -f compose.yaml --profile studio up -d --build
           REMOTE_EOF
 
       - name: Confirmar estado de servicios (docker compose ps)
@@ -253,7 +253,7 @@ jobs:
             "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
           esac
           cd "$APP_DIR"
-          STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio ps
+          STUDIO_ENABLED=true docker compose -f compose.yaml --profile studio ps
           REMOTE_EOF
           )"
 
