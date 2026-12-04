@@ -219,7 +219,7 @@ jobs:
           fi
 
           echo "==> Reconstruyendo y levantando servicios (preservando .env y volúmenes Docker)..."
-          STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
+          COMPOSE_BAKE=false STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
           REMOTE_EOF
 
       - name: Confirmar estado de servicios (docker compose ps)
