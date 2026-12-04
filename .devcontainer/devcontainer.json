@@ -1,0 +1,33 @@
+{
+  "name": "KronDocs — Codespaces Preview",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false,
+      "dockerDashComposeVersion": "v2"
+    }
+  },
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "KronDocs Preview",
+      "onAutoForward": "openBrowser",
+      "protocol": "http"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  },
+  "postCreateCommand": "bash scripts/preview/init-env.sh",
+  "postStartCommand": "bash scripts/preview/init-env.sh",
+  "secrets": {
+    "GROQ_API_KEY": {
+      "description": "Clave API de Groq para el chat documental (opcional; también configurable desde /settings/ai)."
+    }
+  }
+}

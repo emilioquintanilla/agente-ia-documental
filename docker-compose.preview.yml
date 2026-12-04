@@ -1,0 +1,57 @@
+# Docker Compose preview overlay for GitHub Codespaces (single-origin Nginx gateway on port 3000).
+# Layers cleanly on top of compose.yaml + docker/compose/studio.yml without modifying base Compose files.
+# Usage:
+#   bash scripts/preview/init-env.sh && STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml -f docker-compose.preview.yml --profile studio up -d --build
+
+services:
+  blandskron-frontend:
+    ports: !reset []
+    environment:
+      VITE_AUTH_BASE_URL: /svc/auth
+      VITE_RAG_CHAT_BASE_URL: /svc/rag-chat
+      VITE_RAG_DOCUMENT_BASE_URL: /svc/rag-document
+      VITE_DOCUMENT_SEARCH_BASE_URL: /svc/search
+      VITE_DOCUMENT_ACCESS_BASE_URL: /svc/access
+      VITE_DOCUMENT_LIBRARY_BASE_URL: /svc/library
+      VITE_DOCUMENT_TRANSFER_BASE_URL: /svc/transfer
+      VITE_DOCUMENT_EXPORT_BASE_URL: /svc/export
+      VITE_GOOGLE_DRIVE_IMPORT_BASE_URL: /svc/drive
+      VITE_CONVERSATION_BASE_URL: /svc/conversations
+      VITE_PROFILE_BASE_URL: /svc/profile
+      VITE_KNOWLEDGE_STUDIO_BASE_URL: /svc/studio
+      VITE_AGENT_ORCHESTRATOR_BASE_URL: /svc/agents
+
+  auth-service:
+    environment:
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,auth-service,.app.github.dev,.preview.app.github.dev,.github.dev}
+
+  knowledge-studio-service:
+    profiles: ["studio"]
+    environment:
+      STUDIO_ENABLED: ${STUDIO_ENABLED:-true}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+
+  preview-gateway:
+    image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    container_name: blandskron-preview-gateway
+    ports:
+      - "3000:8080"
+    volumes:
+      - ./docker/preview/nginx-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=67108864,uid=101,gid=101,mode=0700
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=67108864,uid=101,gid=101,mode=0700
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      blandskron-frontend:
+        condition: service_healthy

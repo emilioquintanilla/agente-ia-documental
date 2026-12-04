@@ -1,5 +1,10 @@
+# Environment files (never commit real secrets; keep templates tracked)
 .env
 **/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
 .venv/
 __pycache__/
 *.py[cod]
@@ -7,6 +12,11 @@ __pycache__/
 .ruff_cache/
 /documents/
 /uploads/
+/data/
+/storage/
+/db_data/
+/pgdata/
+/volumes/
 backend/AuthServices/*.pem
 backend/AuthServices/keys/*.pem
 frontend/node_modules/
@@ -151,7 +161,6 @@ celerybeat.pid
 *.sage.py
 
 # Environments
-.env
 .envrc
 .venv
 env/
@@ -230,6 +239,7 @@ __marimo__/
 # Agent scratch/brain directories must never be committed.
 brain/
 **/brain/
+/.agents/teamwork/
 
 # Local PostgreSQL backups must never be committed.
 /backups/

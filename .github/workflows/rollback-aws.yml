@@ -1,0 +1,236 @@
+name: Rollback manual en AWS Lightsail
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Nombre exacto del Tag de respaldo al que deseas regresar (ej. v1.0-estable o v-20261204-0515)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-lightsail-production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Regresar AWS Lightsail a un Tag anterior
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Descargar metadatos del repositorio
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Validar tag destino y secretos requeridos
+        id: preflight
+        env:
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          AWS_HOST: ${{ secrets.AWS_HOST }}
+          AWS_USER: ${{ secrets.AWS_USER }}
+          AWS_SSH_KEY: ${{ secrets.AWS_SSH_KEY }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+        run: |
+          set -euo pipefail
+
+          # 1. Validar y normalizar nombre de tag
+          tag="${INPUT_TAG_NAME#"${INPUT_TAG_NAME%%[![:space:]]*}"}"
+          tag="${tag%"${tag##*[![:space:]]}"}"
+
+          if [ -z "$tag" ]; then
+            echo "::error::Debes indicar el nombre del Tag al que deseas regresar."
+            exit 1
+          fi
+
+          if ! [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ ]] \
+             || [[ "$tag" == *".."* ]] \
+             || [[ "$tag" == *"//"* ]] \
+             || [[ "$tag" == */ ]] \
+             || [[ "$tag" == *. ]] \
+             || [[ "$tag" == *.lock ]] \
+             || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Nombre de tag inválido: '$tag'."
+            exit 1
+          fi
+
+          # 2. Verificar que el tag realmente exista en origin ANTES de conectar por SSH
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::El tag '$tag' no existe en origin. Tags recientes disponibles:"
+            git ls-remote --tags --refs --sort=-creatordate origin | awk '{sub("refs/tags/", "", $2); print "  - " $2}' | head -n 15
+            exit 1
+          fi
+
+          # 3. Verificar que los 4 secretos obligatorios existan (sin imprimir valores)
+          missing=()
+          for secret_name in AWS_HOST AWS_USER AWS_SSH_KEY APP_DIR; do
+            if [ -z "${!secret_name:-}" ]; then
+              missing+=("$secret_name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Faltan secretos obligatorios en GitHub Actions: ${missing[*]}"
+            exit 1
+          fi
+
+          if [[ "$AWS_HOST" =~ [[:space:]] ]] || [[ "$AWS_HOST" == -* ]]; then
+            echo "::error::El secreto AWS_HOST contiene espacios o empieza con '-'."
+            exit 1
+          fi
+          if [[ "$AWS_USER" =~ [[:space:]] ]] || [[ "$AWS_USER" == -* ]]; then
+            echo "::error::El secreto AWS_USER contiene espacios o empieza con '-'."
+            exit 1
+          fi
+          if [[ "$APP_DIR" == *$'\n'* ]] || [[ "$APP_DIR" == *$'\r'* ]]; then
+            echo "::error::El secreto APP_DIR no debe contener saltos de línea."
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Tag '$tag' verificado en origin."
+
+      - name: Preparar credenciales SSH temporales
+        env:
+          AWS_SSH_KEY: ${{ secrets.AWS_SSH_KEY }}
+          AWS_SSH_KNOWN_HOSTS: ${{ secrets.AWS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          ssh_dir="${RUNNER_TEMP}/ssh_deploy"
+          mkdir -p "$ssh_dir"
+          chmod 700 "$ssh_dir"
+          printf '%s\n' "$AWS_SSH_KEY" | tr -d '\r' > "${ssh_dir}/id_key"
+          chmod 600 "${ssh_dir}/id_key"
+          if [ -n "${AWS_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$AWS_SSH_KNOWN_HOSTS" | tr -d '\r' > "${ssh_dir}/known_hosts"
+          else
+            : > "${ssh_dir}/known_hosts"
+          fi
+          chmod 600 "${ssh_dir}/known_hosts"
+
+      - name: Ejecutar rollback en AWS Lightsail (checkout tag + Docker Compose con Studio)
+        timeout-minutes: 35
+        env:
+          AWS_HOST: ${{ secrets.AWS_HOST }}
+          AWS_USER: ${{ secrets.AWS_USER }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+          TARGET_TAG: ${{ steps.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sh_quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+          ssh_dir="${RUNNER_TEMP}/ssh_deploy"
+          app_dir_q="$(sh_quote "$APP_DIR")"
+          tag_q="$(sh_quote "$TARGET_TAG")"
+
+          ssh \
+            -i "${ssh_dir}/id_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o ConnectTimeout=30 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=60 \
+            -o TCPKeepAlive=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="${ssh_dir}/known_hosts" \
+            "${AWS_USER}@${AWS_HOST}" \
+            "bash -euo pipefail -s -- ${app_dir_q} ${tag_q}" <<'REMOTE_EOF'
+          APP_DIR="$1"
+          TARGET_TAG="$2"
+
+          case "$APP_DIR" in
+            "~") APP_DIR="$HOME" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#~/}" ;;
+          esac
+
+          if [ ! -d "$APP_DIR" ] || [ ! -d "$APP_DIR/.git" ]; then
+            echo "::error::APP_DIR no existe o no es un repositorio Git válido en el servidor." >&2
+            exit 1
+          fi
+
+          cd "$APP_DIR"
+
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "::error::El repositorio en el servidor tiene cambios sin confirmar en archivos rastreados:" >&2
+            git status --short --untracked-files=no >&2
+            exit 1
+          fi
+
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::warning::.env está rastreado en el índice Git del servidor; se detiene para proteger credenciales." >&2
+            exit 1
+          fi
+
+          echo "==> Actualizando referencias y tags..."
+          git fetch --all --tags
+
+          if ! git rev-parse --verify --quiet "refs/tags/${TARGET_TAG}^{commit}" >/dev/null; then
+            echo "::error::El tag '${TARGET_TAG}' no se encontró como commit válido en el servidor." >&2
+            exit 1
+          fi
+
+          echo "==> Cambiando a la versión exacta '${TARGET_TAG}' (detached HEAD, sin tocar .env ni volúmenes)..."
+          git checkout --detach "refs/tags/${TARGET_TAG}"
+
+          echo "==> Commit activo tras rollback: $(git rev-parse --short HEAD) (tag: ${TARGET_TAG})"
+
+          if [ ! -f compose.yaml ] || [ ! -f docker/compose/studio.yml ]; then
+            echo "::error::No se encontraron compose.yaml o docker/compose/studio.yml en el tag '${TARGET_TAG}'." >&2
+            exit 1
+          fi
+
+          echo "==> Reconstruyendo y levantando servicios del tag '${TARGET_TAG}'..."
+          STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
+          REMOTE_EOF
+
+      - name: Confirmar estado de servicios (docker compose ps)
+        timeout-minutes: 5
+        env:
+          AWS_HOST: ${{ secrets.AWS_HOST }}
+          AWS_USER: ${{ secrets.AWS_USER }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+          TARGET_TAG: ${{ steps.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sh_quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+          ssh_dir="${RUNNER_TEMP}/ssh_deploy"
+          app_dir_q="$(sh_quote "$APP_DIR")"
+
+          ps_output="$(
+            ssh \
+              -i "${ssh_dir}/id_key" \
+              -o BatchMode=yes \
+              -o IdentitiesOnly=yes \
+              -o ConnectTimeout=30 \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=10 \
+              -o TCPKeepAlive=yes \
+              -o StrictHostKeyChecking=accept-new \
+              -o UserKnownHostsFile="${ssh_dir}/known_hosts" \
+              "${AWS_USER}@${AWS_HOST}" \
+              "bash -euo pipefail -s -- ${app_dir_q}" <<'REMOTE_EOF'
+          APP_DIR="$1"
+          case "$APP_DIR" in
+            "~") APP_DIR="$HOME" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#~/}" ;;
+          esac
+          cd "$APP_DIR"
+          STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio ps
+          REMOTE_EOF
+          )"
+
+          printf '%s\n' "$ps_output"
+          {
+            echo "### Rollback en AWS Lightsail"
+            echo "- **Tag restaurado:** \`${TARGET_TAG}\`"
+            echo ""
+            echo "#### Estado de contenedores (\`docker compose ps\`)"
+            echo '```text'
+            printf '%s\n' "$ps_output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Limpiar credenciales SSH temporales
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/ssh_deploy"
