@@ -23,6 +23,9 @@
   "otherPortsAttributes": {
     "onAutoForward": "ignore"
   },
+  "remoteEnv": {
+    "COMPOSE_BAKE": "false"
+  },
   "postCreateCommand": "bash scripts/preview/init-env.sh",
   "postStartCommand": "bash scripts/preview/init-env.sh",
   "secrets": {
