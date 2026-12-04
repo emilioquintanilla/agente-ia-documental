@@ -1,0 +1,271 @@
+name: Despliegue manual a AWS Lightsail
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: 'Tag de respaldo opcional (ej. v1.1-descripcion). Vacío = v-YYYYMMDD-HHMM (UTC)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aws-lightsail-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Respaldar tag y desplegar en AWS Lightsail
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Descargar repositorio (main + tags)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Validar rama main, secretos y nombre de tag
+        id: preflight
+        env:
+          CURRENT_REF: ${{ github.ref }}
+          INPUT_VERSION_TAG: ${{ inputs.version_tag }}
+          AWS_HOST: ${{ secrets.AWS_HOST }}
+          AWS_USER: ${{ secrets.AWS_USER }}
+          AWS_SSH_KEY: ${{ secrets.AWS_SSH_KEY }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+        run: |
+          set -euo pipefail
+
+          # 1. Proteger contra ejecuciones accidentales fuera de main
+          if [ "$CURRENT_REF" != "refs/heads/main" ]; then
+            echo "::error::El despliegue a producción solo puede ejecutarse desde la rama 'main' (rama recibida: $CURRENT_REF). Selecciona 'main' en 'Use workflow from'."
+            exit 1
+          fi
+
+          # 2. Verificar que los 4 secretos obligatorios existan (sin imprimir valores)
+          missing=()
+          for secret_name in AWS_HOST AWS_USER AWS_SSH_KEY APP_DIR; do
+            if [ -z "${!secret_name:-}" ]; then
+              missing+=("$secret_name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Faltan secretos obligatorios en GitHub Actions: ${missing[*]}"
+            exit 1
+          fi
+
+          # Validación básica de formato sin exponer valores
+          if [[ "$AWS_HOST" =~ [[:space:]] ]] || [[ "$AWS_HOST" == -* ]]; then
+            echo "::error::El secreto AWS_HOST contiene espacios o empieza con '-'."
+            exit 1
+          fi
+          if [[ "$AWS_USER" =~ [[:space:]] ]] || [[ "$AWS_USER" == -* ]]; then
+            echo "::error::El secreto AWS_USER contiene espacios o empieza con '-'."
+            exit 1
+          fi
+          if [[ "$APP_DIR" == *$'\n'* ]] || [[ "$APP_DIR" == *$'\r'* ]]; then
+            echo "::error::El secreto APP_DIR no debe contener saltos de línea."
+            exit 1
+          fi
+
+          # 3. Validar o generar nombre de tag
+          raw_tag="${INPUT_VERSION_TAG#"${INPUT_VERSION_TAG%%[![:space:]]*}"}"
+          raw_tag="${raw_tag%"${raw_tag##*[![:space:]]}"}"
+
+          git fetch origin --tags --quiet
+
+          if [ -n "$raw_tag" ]; then
+            tag="$raw_tag"
+            auto_generated="false"
+          else
+            tag="v-$(date -u +%Y%m%d-%H%M)"
+            auto_generated="true"
+            if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+              tag="v-$(date -u +%Y%m%d-%H%M%S)"
+            fi
+          fi
+
+          if ! [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ ]] \
+             || [[ "$tag" == *".."* ]] \
+             || [[ "$tag" == *"//"* ]] \
+             || [[ "$tag" == */ ]] \
+             || [[ "$tag" == *. ]] \
+             || [[ "$tag" == *.lock ]] \
+             || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Nombre de tag inválido: '$tag'. Usa solo letras, números y '.', '_', '-', '/' (sin espacios ni '..')."
+            exit 1
+          fi
+
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null \
+             || git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            if [ "$auto_generated" = "true" ]; then
+              echo "::error::El tag automático '$tag' ya existe. Espera unos segundos o indica un nombre personalizado."
+            else
+              echo "::error::El tag '$tag' ya existe en el repositorio. Los tags de respaldo son inmutables; elige otro nombre o deja el campo vacío."
+            fi
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Preflight correcto. Tag a crear sobre main ($(git rev-parse --short HEAD)): $tag"
+
+      - name: Crear y publicar Tag de respaldo en Git
+        env:
+          BACKUP_TAG: ${{ steps.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          commit_short="$(git rev-parse --short HEAD)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a -m "Respaldo automático previo a despliegue en AWS Lightsail ($BACKUP_TAG, commit $commit_short)" -- "$BACKUP_TAG"
+          git push origin "refs/tags/$BACKUP_TAG"
+          echo "Tag '$BACKUP_TAG' creado y publicado en origin sobre $commit_short."
+          {
+            echo "### Despliegue a AWS Lightsail"
+            echo "- **Rama:** \`main\` (\`${commit_short}\`)"
+            echo "- **Tag de respaldo creado:** \`${BACKUP_TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preparar credenciales SSH temporales
+        env:
+          AWS_SSH_KEY: ${{ secrets.AWS_SSH_KEY }}
+          AWS_SSH_KNOWN_HOSTS: ${{ secrets.AWS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          ssh_dir="${RUNNER_TEMP}/ssh_deploy"
+          mkdir -p "$ssh_dir"
+          chmod 700 "$ssh_dir"
+          printf '%s\n' "$AWS_SSH_KEY" | tr -d '\r' > "${ssh_dir}/id_key"
+          chmod 600 "${ssh_dir}/id_key"
+          if [ -n "${AWS_SSH_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$AWS_SSH_KNOWN_HOSTS" | tr -d '\r' > "${ssh_dir}/known_hosts"
+          else
+            : > "${ssh_dir}/known_hosts"
+          fi
+          chmod 600 "${ssh_dir}/known_hosts"
+
+      - name: Desplegar en AWS Lightsail (git pull + Docker Compose con Studio)
+        timeout-minutes: 35
+        env:
+          AWS_HOST: ${{ secrets.AWS_HOST }}
+          AWS_USER: ${{ secrets.AWS_USER }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+          BACKUP_TAG: ${{ steps.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sh_quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+          ssh_dir="${RUNNER_TEMP}/ssh_deploy"
+          app_dir_q="$(sh_quote "$APP_DIR")"
+          tag_q="$(sh_quote "$BACKUP_TAG")"
+
+          ssh \
+            -i "${ssh_dir}/id_key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o ConnectTimeout=30 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=60 \
+            -o TCPKeepAlive=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="${ssh_dir}/known_hosts" \
+            "${AWS_USER}@${AWS_HOST}" \
+            "bash -euo pipefail -s -- ${app_dir_q} ${tag_q}" <<'REMOTE_EOF'
+          APP_DIR="$1"
+          BACKUP_TAG="$2"
+
+          case "$APP_DIR" in
+            "~") APP_DIR="$HOME" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
+          esac
+
+          if [ ! -d "$APP_DIR" ] || [ ! -d "$APP_DIR/.git" ]; then
+            echo "::error::APP_DIR no existe o no es un repositorio Git válido en el servidor." >&2
+            exit 1
+          fi
+
+          cd "$APP_DIR"
+
+          # Verificar que no existan cambios locales en archivos rastreados (ignora .env y datos no rastreados)
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "::error::El repositorio en el servidor tiene cambios sin confirmar en archivos rastreados:" >&2
+            git status --short --untracked-files=no >&2
+            exit 1
+          fi
+
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::warning::.env está rastreado en el índice Git del servidor; se detiene para proteger credenciales." >&2
+            exit 1
+          fi
+
+          echo "==> Actualizando referencias y tags..."
+          git fetch --all --tags
+
+          echo "==> Asegurando rama main (recuperación segura desde detached HEAD si hubo rollback previo)..."
+          if git show-ref --verify --quiet refs/heads/main; then
+            git checkout main
+          else
+            git checkout -b main origin/main
+          fi
+          git pull --ff-only origin main
+
+          echo "==> Commit activo en producción: $(git rev-parse --short HEAD) (tag respaldo: ${BACKUP_TAG})"
+
+          if [ ! -f compose.yaml ] || [ ! -f docker/compose/studio.yml ]; then
+            echo "::error::No se encontraron compose.yaml o docker/compose/studio.yml en el repositorio." >&2
+            exit 1
+          fi
+
+          echo "==> Reconstruyendo y levantando servicios (preservando .env y volúmenes Docker)..."
+          STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
+          REMOTE_EOF
+
+      - name: Confirmar estado de servicios (docker compose ps)
+        timeout-minutes: 5
+        env:
+          AWS_HOST: ${{ secrets.AWS_HOST }}
+          AWS_USER: ${{ secrets.AWS_USER }}
+          APP_DIR: ${{ secrets.APP_DIR }}
+        run: |
+          set -euo pipefail
+          sh_quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+          ssh_dir="${RUNNER_TEMP}/ssh_deploy"
+          app_dir_q="$(sh_quote "$APP_DIR")"
+
+          ps_output="$(
+            ssh \
+              -i "${ssh_dir}/id_key" \
+              -o BatchMode=yes \
+              -o IdentitiesOnly=yes \
+              -o ConnectTimeout=30 \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=10 \
+              -o TCPKeepAlive=yes \
+              -o StrictHostKeyChecking=accept-new \
+              -o UserKnownHostsFile="${ssh_dir}/known_hosts" \
+              "${AWS_USER}@${AWS_HOST}" \
+              "bash -euo pipefail -s -- ${app_dir_q}" <<'REMOTE_EOF'
+          APP_DIR="$1"
+          case "$APP_DIR" in
+            "~") APP_DIR="$HOME" ;;
+            "~/"*) APP_DIR="${HOME}/${APP_DIR#"~/"}" ;;
+          esac
+          cd "$APP_DIR"
+          STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio ps
+          REMOTE_EOF
+          )"
+
+          printf '%s\n' "$ps_output"
+          {
+            echo ""
+            echo "#### Estado de contenedores (\`docker compose ps\`)"
+            echo '```text'
+            printf '%s\n' "$ps_output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Limpiar credenciales SSH temporales
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/ssh_deploy"
