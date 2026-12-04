@@ -24,6 +24,7 @@
     "onAutoForward": "ignore"
   },
   "remoteEnv": {
+    "BUILDX_BAKE_ENTITLEMENTS_FS": "0",
     "COMPOSE_BAKE": "false"
   },
   "postCreateCommand": "bash scripts/preview/init-env.sh",

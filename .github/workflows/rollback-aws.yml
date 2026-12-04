@@ -181,7 +181,7 @@ jobs:
           fi
 
           echo "==> Reconstruyendo y levantando servicios del tag '${TARGET_TAG}'..."
-          COMPOSE_BAKE=false STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
+          BUILDX_BAKE_ENTITLEMENTS_FS=0 COMPOSE_BAKE=false STUDIO_ENABLED=true docker compose -f compose.yaml -f docker/compose/studio.yml --profile studio up -d --build
           REMOTE_EOF
 
       - name: Confirmar estado de servicios (docker compose ps)
