@@ -54,6 +54,7 @@ services:
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
       - runtime_secrets:/run/blandskron-secrets:ro
+    init: true
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]

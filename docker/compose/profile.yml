@@ -41,6 +41,7 @@ services:
       - "127.0.0.1:8015:8000"
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     read_only: true
     mem_limit: 768m
     cpus: 2.0
@@ -56,9 +57,11 @@ services:
           "CMD-SHELL",
           "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
     depends_on:
       profile-db-role:
         condition: service_completed_successfully

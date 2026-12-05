@@ -23,6 +23,7 @@ services:
       VITE_AGENT_ORCHESTRATOR_BASE_URL: ${VITE_AGENT_ORCHESTRATOR_BASE_URL:-http://localhost:8019}
     ports:
       - "127.0.0.1:3000:8080"
+    init: true
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
@@ -37,9 +38,11 @@ services:
           "CMD-SHELL",
           "wget -qO- http://127.0.0.1:8080/ >/dev/null && wget -qO- http://127.0.0.1:8080/runtime-config.js | grep -q '__BLANDSKRON_CONFIG__'",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+      start_interval: 5s
     depends_on:
       rag-document-chat-service:
         condition: service_healthy
