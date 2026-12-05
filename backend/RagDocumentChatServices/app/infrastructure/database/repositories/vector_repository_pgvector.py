@@ -183,6 +183,44 @@ class VectorRepositoryPgVector:
         # Interleave document positions so the prompt cap does not favor the first selected file.
         return sorted(results, key=lambda result: result.chunk_index)
 
+    def get_adjacent_chunks(
+        self,
+        document_id: str,
+        chunk_indices: list[int],
+    ) -> list[SearchResult]:
+        valid_indices = sorted({idx for idx in chunk_indices if isinstance(idx, int) and idx >= 0})
+        if not document_id or not valid_indices:
+            return []
+
+        statement = self._session.query(
+            DocumentEmbeddingModel.chunk_id,
+            DocumentEmbeddingModel.document_id,
+            DocumentEmbeddingModel.chunk_index,
+            DocumentEmbeddingModel.chunk_content,
+            DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+        ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+        statement = self._apply_access_filter(statement)
+        rows = (
+            statement.filter(
+                DocumentEmbeddingModel.document_id == document_id,
+                DocumentEmbeddingModel.chunk_index.in_(valid_indices),
+            )
+            .order_by(DocumentEmbeddingModel.chunk_index.asc())
+            .all()
+        )
+        return [
+            SearchResult(
+                document_id=str(row.document_id),
+                chunk_id=str(row.chunk_id),
+                chunk_index=row.chunk_index,
+                content=row.chunk_content,
+                score=0.0,
+                filename=(row.chunk_metadata or {}).get("filename"),
+                metadata={**(row.chunk_metadata or {}), "retrieval_channel": "neighbor"},
+            )
+            for row in rows
+        ]
+
     def _apply_access_filter(self, statement):
         if is_superadmin_user(self._current_user):
             return statement

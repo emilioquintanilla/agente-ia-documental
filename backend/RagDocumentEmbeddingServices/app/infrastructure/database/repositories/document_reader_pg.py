@@ -23,6 +23,16 @@ class DocumentReaderPg:
         documents = self._session.scalars(statement).all()
         return [self._to_document(document) for document in documents]
 
+    def get_processed_documents(self, limit: int) -> list[Document]:
+        statement = (
+            select(DocumentModel)
+            .where(DocumentModel.status == DocumentStatus.PROCESSED.value)
+            .order_by(DocumentModel.created_at.asc())
+            .limit(limit)
+        )
+        documents = self._session.scalars(statement).all()
+        return [self._to_document(document) for document in documents]
+
     def _to_document(self, document: DocumentModel) -> Document:
         return Document(
             document_id=str(document.document_id),

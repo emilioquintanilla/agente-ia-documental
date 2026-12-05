@@ -54,10 +54,12 @@ function normalizeMessage(message: MessageDto = {}) {
   };
 }
 
+export const PLACEHOLDER_DOCUMENT_FILENAME = "Documento seleccionado";
+
 function normalizeSelectedDocument(documentId: string) {
   return {
     documentId,
-    filename: "Documento seleccionado",
+    filename: PLACEHOLDER_DOCUMENT_FILENAME,
     status: "PROCESSED",
   };
 }

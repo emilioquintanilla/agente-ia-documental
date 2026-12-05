@@ -49,7 +49,11 @@ import { useEffect, useRef, useState } from "react";
 import { env } from "@/app/config/env.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
-import { useConversations } from "@/features/conversations/hooks/useConversations.ts";
+import {
+  MAX_CHAT_SELECTED_DOCUMENTS,
+  mergeSelectedDocuments,
+  useConversations,
+} from "@/features/conversations/hooks/useConversations.ts";
 import {
   acceptAssignment,
   assignDocument,
@@ -121,7 +125,7 @@ export function DocumentSearchPage({
     deleteConversation,
     setActiveId,
     setSelectedDocuments,
-  } = useConversations(storageScope, conversationClient);
+  } = useConversations(storageScope, conversationClient, documentSearchClient);
   const search = useDocumentSearch(documentSearchClient);
   const library = useDocumentLibrary(documentLibraryClient, search.documents);
   const transfers = useTransfers(documentTransferClient);
@@ -306,12 +310,34 @@ export function DocumentSearchPage({
 
   async function sendToChat(document: DocumentItem) {
     if (!activeConversation?.id) return;
+    setActionError("");
+    const currentSelected = activeConversation.selectedDocuments || [];
+    const merged = mergeSelectedDocuments(
+      currentSelected,
+      [document],
+      MAX_CHAT_SELECTED_DOCUMENTS,
+    );
+    if (merged.limitExceeded) {
+      setActionError(
+        `Puedes seleccionar hasta ${MAX_CHAT_SELECTED_DOCUMENTS} documentos por conversación. Quita alguno o vuelve a «Todos los documentos».`,
+      );
+      return;
+    }
+
+    const mergedIds = merged.documents.map((item) => item.documentId);
     const selection = await buildChatSelection(documentSearchClient, {
-      documentIds: [document.documentId],
+      documentIds: mergedIds,
       sessionId: activeConversation.id,
     });
-    const message = `Documento seleccionado: ${document.filename}. Ya puedes pedirme que lo analice.`;
-    setSelectedDocuments(selection.documents);
+    const nextDocuments = selection.documents.length
+      ? selection.documents
+      : merged.documents;
+
+    await setSelectedDocuments(nextDocuments);
+    const message =
+      nextDocuments.length > 1
+        ? `Documento añadido al chat: ${document.filename}. Ahora consultas ${nextDocuments.length} documentos (${nextDocuments.map((item) => item.filename).join(", ")}).`
+        : `Documento seleccionado: ${document.filename}. Ya puedes pedirme que lo analice.`;
     if (
       !activeConversation.messages?.some((item) => item.content === message)
     ) {

@@ -16,6 +16,7 @@ import {
   saveConversations,
 } from "@/entities/conversation/model/conversation.storage";
 import {
+  PLACEHOLDER_DOCUMENT_FILENAME,
   addRemoteConversationDocument,
   addRemoteMessage,
   createRemoteConversation,
@@ -25,11 +26,73 @@ import {
   removeRemoteConversationDocument,
   updateRemoteConversation,
 } from "@/features/conversations/api/conversations.api";
+import { buildChatSelection } from "@/features/document-search/api/document-search.api";
 import { buildConversationTitle } from "@/shared/utils/text.ts";
+
+export const MAX_CHAT_SELECTED_DOCUMENTS = 12;
+
+export function hasRealDocumentFilename(filename?: string | null): boolean {
+  const clean = (filename || "").trim();
+  return Boolean(clean && clean !== PLACEHOLDER_DOCUMENT_FILENAME);
+}
+
+export function mergeSelectedDocuments(
+  existing: DocumentItem[] = [],
+  incoming: DocumentItem[] = [],
+  maxLimit = MAX_CHAT_SELECTED_DOCUMENTS,
+): { documents: DocumentItem[]; limitExceeded: boolean } {
+  const byId = new Map<string, DocumentItem>();
+  for (const doc of existing) {
+    if (doc?.documentId) byId.set(doc.documentId, doc);
+  }
+  let limitExceeded = false;
+  for (const doc of incoming) {
+    if (!doc?.documentId) continue;
+    const prev = byId.get(doc.documentId);
+    if (prev) {
+      byId.set(doc.documentId, {
+        ...prev,
+        ...doc,
+        filename: hasRealDocumentFilename(doc.filename)
+          ? doc.filename
+          : prev.filename,
+      });
+      continue;
+    }
+    if (byId.size >= maxLimit) {
+      limitExceeded = true;
+      continue;
+    }
+    byId.set(doc.documentId, doc);
+  }
+  return { documents: [...byId.values()], limitExceeded };
+}
+
+export function applyResolvedDocumentMetadata(
+  conversations: Conversation[],
+  metadataById: Map<string, DocumentItem>,
+): Conversation[] {
+  if (!metadataById.size) return conversations;
+  return conversations.map((conversation) => ({
+    ...conversation,
+    selectedDocuments: (conversation.selectedDocuments || []).map((doc) => {
+      const resolved = metadataById.get(doc.documentId);
+      if (!resolved) return doc;
+      return {
+        ...doc,
+        ...resolved,
+        filename: hasRealDocumentFilename(resolved.filename)
+          ? resolved.filename
+          : doc.filename,
+      };
+    }),
+  }));
+}
 
 export function useConversations(
   scope: string,
   conversationClient: MaybeClient = null,
+  documentSearchClient: MaybeClient = null,
 ) {
   const [conversations, setConversations] = useState(() =>
     loadConversations(scope),
@@ -69,6 +132,15 @@ export function useConversations(
       setSyncError("");
 
       try {
+        const cachedMetadata = new Map<string, DocumentItem>();
+        for (const cached of loadConversations(scope)) {
+          for (const doc of cached.selectedDocuments || []) {
+            if (doc?.documentId && hasRealDocumentFilename(doc.filename)) {
+              cachedMetadata.set(doc.documentId, doc);
+            }
+          }
+        }
+
         let remoteConversations =
           await listHydratedConversations(conversationClient);
 
@@ -85,6 +157,52 @@ export function useConversations(
               messages: [],
             },
           ];
+        }
+
+        remoteConversations = applyResolvedDocumentMetadata(
+          remoteConversations,
+          cachedMetadata,
+        );
+
+        const unresolvedIds = [
+          ...new Set(
+            remoteConversations.flatMap((conversation) =>
+              (conversation.selectedDocuments || [])
+                .filter((doc) => !hasRealDocumentFilename(doc.filename))
+                .map((doc) => doc.documentId)
+                .filter(Boolean),
+            ),
+          ),
+        ];
+
+        if (unresolvedIds.length > 0 && documentSearchClient) {
+          const resolvedMetadata = new Map<string, DocumentItem>();
+          for (
+            let i = 0;
+            i < unresolvedIds.length;
+            i += MAX_CHAT_SELECTED_DOCUMENTS
+          ) {
+            const batch = unresolvedIds.slice(
+              i,
+              i + MAX_CHAT_SELECTED_DOCUMENTS,
+            );
+            try {
+              const selection = await buildChatSelection(documentSearchClient, {
+                documentIds: batch,
+              });
+              for (const doc of selection.documents || []) {
+                if (doc?.documentId && hasRealDocumentFilename(doc.filename)) {
+                  resolvedMetadata.set(doc.documentId, doc);
+                }
+              }
+            } catch {
+              // Keep graceful fallback if a selected document is no longer available.
+            }
+          }
+          remoteConversations = applyResolvedDocumentMetadata(
+            remoteConversations,
+            resolvedMetadata,
+          );
         }
 
         if (!isMounted) return;
@@ -109,7 +227,7 @@ export function useConversations(
     return () => {
       isMounted = false;
     };
-  }, [conversationClient, scope]);
+  }, [conversationClient, documentSearchClient, scope]);
 
   function updateConversation(
     id: string,
@@ -235,7 +353,7 @@ export function useConversations(
     setActiveId(conversation.id);
   }
 
-  function setSelectedDocuments(documents: DocumentItem[]) {
+  async function setSelectedDocuments(documents: DocumentItem[]) {
     const normalizedDocuments = uniqueDocuments(documents);
     const previousDocumentIds = new Set(
       (activeConversation.selectedDocuments || []).map(
@@ -252,29 +370,36 @@ export function useConversations(
     }));
 
     if (conversationClient) {
-      normalizedDocuments
-        .filter((document) => !previousDocumentIds.has(document.documentId))
-        .forEach((document) => {
-          addRemoteConversationDocument(
-            conversationClient,
-            activeConversation.id,
-            document.documentId,
-          ).catch((requestError) => {
-            setSyncError(requestError.message);
-          });
-        });
-
-      [...previousDocumentIds]
-        .filter((documentId) => !nextDocumentIds.has(documentId))
-        .forEach((documentId) => {
-          removeRemoteConversationDocument(
-            conversationClient,
-            activeConversation.id,
-            documentId,
-          ).catch((requestError) => {
-            setSyncError(requestError.message);
-          });
-        });
+      const operations: Promise<unknown>[] = [
+        ...normalizedDocuments
+          .filter((document) => !previousDocumentIds.has(document.documentId))
+          .map((document) =>
+            addRemoteConversationDocument(
+              conversationClient,
+              activeConversation.id,
+              document.documentId,
+            ),
+          ),
+        ...[...previousDocumentIds]
+          .filter((documentId) => !nextDocumentIds.has(documentId))
+          .map((documentId) =>
+            removeRemoteConversationDocument(
+              conversationClient,
+              activeConversation.id,
+              documentId,
+            ),
+          ),
+      ];
+      if (operations.length > 0) {
+        const settled = await Promise.allSettled(operations);
+        const firstRejected = settled.find(
+          (result): result is PromiseRejectedResult =>
+            result.status === "rejected",
+        );
+        if (firstRejected) {
+          setSyncError(toError(firstRejected.reason).message);
+        }
+      }
     }
   }
 
