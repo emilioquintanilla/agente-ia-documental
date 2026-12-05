@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   schedule:
-    # Verificación nocturna de integración y CVEs sobre develop (04:00 UTC).
+    # Verificación nocturna de integración y CVEs sobre main (04:00 UTC).
     - cron: '0 4 * * *'
   workflow_dispatch:
   workflow_call:
@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'main' || '' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -132,7 +132,12 @@ jobs:
           test -n "$before" && test "$before" = "$after"
       - name: Limpiar contenedores de prueba SQL
         if: always()
-        run: docker compose --env-file "$VERIFICATION_ENV_FILE" -f docker/docker-compose.yml down --remove-orphans
+        run: |
+          if [ -n "${VERIFICATION_ENV_FILE:-}" ] && [ -f "$VERIFICATION_ENV_FILE" ] && [ -f docker/docker-compose.yml ]; then
+            docker compose --env-file "$VERIFICATION_ENV_FILE" -f docker/docker-compose.yml down --remove-orphans
+          else
+            echo "Sin entorno sintético que limpiar (VERIFICATION_ENV_FILE no inicializado)."
+          fi
 
   service-contracts-and-audits:
     name: Contratos runtime, pip-audit y hardening
@@ -141,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'main' || '' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -204,7 +209,12 @@ jobs:
           "${compose[@]}" exec -T -e DRIVE_PROBE_MARKER="$drive_marker" auth-service python /tmp/drive-auth-contract.py
       - name: Limpiar contenedores de contratos
         if: always()
-        run: docker compose --env-file "$VERIFICATION_ENV_FILE" -f docker/docker-compose.yml down --remove-orphans
+        run: |
+          if [ -n "${VERIFICATION_ENV_FILE:-}" ] && [ -f "$VERIFICATION_ENV_FILE" ] && [ -f docker/docker-compose.yml ]; then
+            docker compose --env-file "$VERIFICATION_ENV_FILE" -f docker/docker-compose.yml down --remove-orphans
+          else
+            echo "Sin entorno sintético que limpiar (VERIFICATION_ENV_FILE no inicializado)."
+          fi
 
   e2e-and-image-audit:
     name: E2E sintético, persistencia y auditoría Trivy
@@ -213,7 +223,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          ref: ${{ github.event_name == 'schedule' && 'main' || '' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -258,7 +268,12 @@ jobs:
           retention-days: 90
       - name: Retirar únicamente el entorno sintético
         if: always()
-        run: docker compose --env-file "$VERIFICATION_ENV_FILE" -p bd-final-check -f docker/docker-compose.yml -f docker/compose/verification.yml down --remove-orphans
+        run: |
+          if [ -n "${VERIFICATION_ENV_FILE:-}" ] && [ -f "$VERIFICATION_ENV_FILE" ] && [ -f docker/docker-compose.yml ] && [ -f docker/compose/verification.yml ]; then
+            docker compose --env-file "$VERIFICATION_ENV_FILE" -p bd-final-check -f docker/docker-compose.yml -f docker/compose/verification.yml down --remove-orphans
+          else
+            echo "Sin entorno sintético que limpiar (VERIFICATION_ENV_FILE no inicializado)."
+          fi
 
   ci-integration-gate:
     name: ci-integration-gate

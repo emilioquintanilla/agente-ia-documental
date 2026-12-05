@@ -23,6 +23,7 @@ services:
       CODE_SANDBOX_TIMEOUT_MS: ${CODE_SANDBOX_TIMEOUT_MS:-5000}
     networks:
       - code_sandbox_net
+    init: true
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]

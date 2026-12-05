@@ -61,15 +61,18 @@ services:
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
       - runtime_secrets:/run/blandskron-secrets:ro
+    init: true
     healthcheck:
       test:
         [
           "CMD-SHELL",
           "test -r /app/auth_keys/public.pem && python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+      start_interval: 5s
     depends_on:
       rag-chat-db-role:
         condition: service_completed_successfully
@@ -129,15 +132,18 @@ services:
     volumes:
       - ../../documents:/app/documents
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     healthcheck:
       test:
         [
           "CMD-SHELL",
           "test -w /app/documents && test -r /app/auth_keys/public.pem && python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+      start_interval: 5s
     depends_on:
       document-storage:
         condition: service_completed_successfully
@@ -192,15 +198,18 @@ services:
       - "127.0.0.1:8004:8000"
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     healthcheck:
       test:
         [
           "CMD-SHELL",
           "test -r /app/auth_keys/public.pem && python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
     depends_on:
       search-db-role:
         condition: service_completed_successfully
@@ -260,15 +269,18 @@ services:
     volumes:
       - ../../documents:/app/documents
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     healthcheck:
       test:
         [
           "CMD-SHELL",
           "test -d /app/documents && test -r /app/auth_keys/public.pem && python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
     depends_on:
       document-storage:
         condition: service_completed_successfully
@@ -334,15 +346,18 @@ services:
       - "127.0.0.1:8006:8000"
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     healthcheck:
       test:
         [
           "CMD-SHELL",
           "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
     depends_on:
       library-db-role:
         condition: service_completed_successfully
@@ -408,15 +423,18 @@ services:
       - "127.0.0.1:8007:8000"
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     healthcheck:
       test:
         [
           "CMD-SHELL",
           "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\"",
         ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
     depends_on:
       transfer-db-role:
         condition: service_completed_successfully
@@ -501,11 +519,14 @@ services:
       - "127.0.0.1:8017:8000"
     volumes:
       - auth_verification_keys:/app/auth_keys:ro
+    init: true
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/db', timeout=3)\""]
-      interval: 10s
-      timeout: 5s
-      retries: 10
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+      start_interval: 5s
     depends_on:
       drive-db-role:
         condition: service_completed_successfully
