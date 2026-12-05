@@ -180,8 +180,27 @@ jobs:
             exit 1
           fi
 
-          echo "==> Reconstruyendo y levantando servicios del tag '${TARGET_TAG}'..."
-          BUILDX_BAKE_ENTITLEMENTS_FS=0 COMPOSE_BAKE=false STUDIO_ENABLED=true docker compose -f compose.yaml --profile studio up -d --build
+          echo "==> Detectando servicios con compilación (build:) del tag '${TARGET_TAG}' para compilar de forma secuencial..."
+          mapfile -t build_services < <(
+            STUDIO_ENABLED=true docker compose -f compose.yaml --profile studio config --format json \
+              | python3 -c 'import json, sys; svcs = [n for n, s in json.load(sys.stdin).get("services", {}).items() if "build" in s]; prio = ["e5-model", "postgres", "auth-service"]; print("\n".join([s for s in prio if s in svcs] + sorted(s for s in svcs if s not in prio)))'
+          )
+          if [ "${#build_services[@]}" -eq 0 ]; then
+            echo "::error::No se detectaron servicios compilables en compose.yaml para el tag '${TARGET_TAG}'." >&2
+            exit 1
+          fi
+
+          total="${#build_services[@]}"
+          idx=0
+          for svc in "${build_services[@]}"; do
+            idx=$((idx + 1))
+            echo "==> [${idx}/${total}] Compilando servicio: ${svc}..."
+            BUILDX_NO_DEFAULT_ATTESTATIONS=1 BUILDX_BAKE_ENTITLEMENTS_FS=0 COMPOSE_BAKE=false STUDIO_ENABLED=true \
+              docker compose -f compose.yaml --profile studio build "$svc"
+          done
+
+          echo "==> Levantando servicios del tag '${TARGET_TAG}' (preservando .env y volúmenes Docker)..."
+          STUDIO_ENABLED=true docker compose -f compose.yaml --profile studio up -d --no-build
           REMOTE_EOF
 
       - name: Confirmar estado de servicios (docker compose ps)
