@@ -197,14 +197,22 @@ class AskDocumentChat:
             reverse=True,
         )
 
+        raw_limit = getattr(self._search_similar_chunks, "_limit", None)
+        seed_limit = (
+            min(raw_limit, MAX_CONTEXT_CHUNKS)
+            if isinstance(raw_limit, int) and raw_limit > 0
+            else MAX_CONTEXT_CHUNKS
+        )
+
         if len(ordered_doc_ids) <= 1:
-            return relevant_results[:DEFAULT_SEED_LIMIT]
+            return relevant_results[:seed_limit]
 
         is_comparison = self._is_comparison_request(question)
 
         if len(unique_selected) >= 2:
             # Explicit multi-document selection: round-robin across documents that actually had relevant hits.
-            target = min(max(DEFAULT_SEED_LIMIT, len(ordered_doc_ids) * 2), MAX_MULTIDOC_SEEDS)
+            base = min(seed_limit, DEFAULT_SEED_LIMIT)
+            target = min(max(base, len(ordered_doc_ids) * 2), MAX_MULTIDOC_SEEDS)
             balanced: list = []
             cursor = {doc_id: 0 for doc_id in ordered_doc_ids}
             while len(balanced) < target:
@@ -230,9 +238,10 @@ class AskDocumentChat:
             if is_comparison or max(_cosine_of(hit) for hit in grouped[doc_id]) >= best_global_score - GLOBAL_DIVERSITY_SCORE_GAP
         ]
         if len(competitive_docs) <= 1:
-            return relevant_results[:DEFAULT_SEED_LIMIT]
+            return relevant_results[:seed_limit]
 
-        target = 6 if is_comparison else DEFAULT_SEED_LIMIT
+        base = min(seed_limit, DEFAULT_SEED_LIMIT)
+        target = max(6, base) if is_comparison else base
         max_per_doc = 3 if not is_comparison else max(2, target // len(competitive_docs) + 1)
         balanced = []
         counts = {doc_id: 0 for doc_id in ordered_doc_ids}

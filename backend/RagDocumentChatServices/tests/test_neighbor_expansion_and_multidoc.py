@@ -169,3 +169,15 @@ def test_global_scope_balances_competitive_documents_instead_of_monopolizing_one
     docs_in_context = {src.document_id for src in answer.sources}
     assert "doc-long" in docs_in_context
     assert "doc-new" in docs_in_context
+
+
+def test_custom_search_stub_still_honors_max_context_chunks_24():
+    class _StubSearch:
+        def execute(self, question, document_ids=None):
+            return [_chunk("doc", idx, "x" * 2400, 1.0) for idx in range(30)]
+
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(_StubSearch(), llm)
+    answer = chat.execute("New question")
+    assert len(answer.sources) == 24
+    assert all(len(src.content) == 1200 for src in answer.sources)
