@@ -9,8 +9,20 @@ from app.shared.constants import EMBEDDING_BATCH_SIZE, EMBEDDING_DIMENSIONS, MAX
 from app.shared.errors import ExternalServiceError, ExtractionError
 
 PAGE_MARKER_RE = re.compile(r"^\[page\s+(\d+)\]$", re.IGNORECASE)
-HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+BOLD_LINE_RE = re.compile(r"^(?:\*\*(.+?)\*\*|__(.+?)__)$")
+MODULE_HEADING_RE = re.compile(
+    r"^(m[oó]dulo|cap[ií]tulo|unidad|bloque|parte|tema|secci[oó]n)\s+(?:\d+(?:\.\d+)*|[IVXLCDM]+)?(?:\s*[:.\-–—]\s*|\s+)(.+)$",
+    re.IGNORECASE,
+)
+SUBSECTION_NUMBERED_RE = re.compile(r"^(\d+(?:\.\d+){1,3})\.?\s+([A-ZÁÉÍÓÚÑÜ].+)$")
+MULTI_LEVEL_PREFIX_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*\.?\s+")
+ALPHA_WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÑÜáéíóúñü]+")
 SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+")
+
+MAX_SECTION_PATH_LENGTH = 160
+SECTION_PREFIX_TEMPLATE = "[Sección: {section}]\n"
+_MINOR_HEADING_KEYWORDS = {"tema", "sección", "seccion"}
 
 
 @dataclass(frozen=True)
@@ -18,6 +30,125 @@ class _TextSegment:
     content: str
     page: int | None
     section: str | None
+
+
+@dataclass(frozen=True)
+class _StructuredBlock:
+    text: str
+    page: int | None
+    section: str | None
+    is_heading: bool
+    heading_level: int | None = None
+
+
+def _clean_heading_title(raw: str) -> str:
+    cleaned = raw.strip()
+    bold_match = BOLD_LINE_RE.match(cleaned)
+    if bold_match:
+        cleaned = (bold_match.group(1) or bold_match.group(2) or "").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t-")
+    return cleaned
+
+
+def _detect_heading(line: str) -> tuple[int, str] | None:
+    """Detects Markdown, module, ALL-CAPS (including numeric prefixes), bold, and multi-level numbered headings."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+
+    md_match = HEADING_RE.match(stripped)
+    if md_match:
+        title = _clean_heading_title(md_match.group(2))
+        if title:
+            return len(md_match.group(1)), title
+        return None
+
+    # Exclude tables, list items, blockquotes, URLs, fences, and very long lines.
+    if (
+        len(stripped) > 140
+        or stripped.startswith(("|", "- ", "* ", "+ ", "• ", "> ", "```", "~~~", "http://", "https://"))
+    ):
+        return None
+
+    bold_match = BOLD_LINE_RE.match(stripped)
+    is_bold_line = bold_match is not None
+    candidate = _clean_heading_title(stripped)
+    if not candidate or candidate.endswith((",", ";", "?", "!")):
+        return None
+
+    # Sentences normally end with a period; headings rarely do.
+    if candidate.endswith("."):
+        return None
+
+    # 1. Explicit module / chapter / unit / section headers.
+    module_match = MODULE_HEADING_RE.match(candidate)
+    if module_match and len(candidate) <= 130:
+        keyword = module_match.group(1).lower()
+        level = 3 if keyword in _MINOR_HEADING_KEYWORDS else 2
+        return level, candidate
+
+    # 2. ALL-CAPS standalone headings (e.g. "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA").
+    # Guard against short acronyms like OCDE, PYMES, EBITDA, KPI by requiring >= 10 letters and >= 2 words.
+    letters = [ch for ch in candidate if ch.isalpha()]
+    alpha_words = ALPHA_WORD_RE.findall(candidate)
+    if len(candidate) <= 120 and len(letters) >= 10 and len(alpha_words) >= 2:
+        uppercase_ratio = sum(1 for ch in letters if ch.isupper()) / len(letters)
+        if uppercase_ratio >= 0.85:
+            level = 3 if MULTI_LEVEL_PREFIX_RE.match(candidate) else 2
+            return level, candidate
+
+    # 3. Bold standalone lines (e.g. "**1. Financiación bancaria**", "**Requisitos generales**").
+    if is_bold_line and len(letters) >= 6 and len(candidate) <= 110 and not candidate.endswith(":"):
+        level = 4 if MULTI_LEVEL_PREFIX_RE.match(candidate) else 3
+        return level, candidate
+
+    # 4. Multi-level numbered subsection headings (e.g. "5.1 Financiación bancaria", "2.3.1 Liquidez").
+    sub_match = SUBSECTION_NUMBERED_RE.match(candidate)
+    if sub_match and len(candidate) <= 105 and not candidate.endswith(":"):
+        prefix = sub_match.group(1)
+        depth = prefix.count(".")
+        level = min(6, 2 + depth)
+        return level, candidate
+
+    return None
+
+
+def _format_section_path(stack: list[tuple[int, str]]) -> str | None:
+    if not stack:
+        return None
+    titles = [title for _, title in stack if title]
+    if not titles:
+        return None
+    full = " > ".join(titles)
+    if len(full) <= MAX_SECTION_PATH_LENGTH:
+        return full
+
+    # Preserve deepest heading and as many ancestors as fit cleanly within MAX_SECTION_PATH_LENGTH.
+    deepest = titles[-1]
+    if len(deepest) >= MAX_SECTION_PATH_LENGTH:
+        return deepest[:MAX_SECTION_PATH_LENGTH].rstrip()
+
+    kept = [deepest]
+    remaining = MAX_SECTION_PATH_LENGTH - len(deepest)
+    for ancestor in reversed(titles[:-1]):
+        needed = len(ancestor) + 3  # " > "
+        if needed <= remaining:
+            kept.append(ancestor)
+            remaining -= needed
+        else:
+            break
+    kept.reverse()
+    return " > ".join(kept)
+
+
+def _apply_section_context(content: str, section: str | None) -> str:
+    if not section:
+        return content
+    first_line = content.split("\n", 1)[0].strip()
+    normalized_first = re.sub(r"^[#*_\s]+|[#*_\s]+$", "", first_line).lower()
+    if " > " not in section and section.lower() in normalized_first:
+        return content
+    return f"{SECTION_PREFIX_TEMPLATE.format(section=section)}{content}"
 
 
 class CreateDocumentEmbeddings:
@@ -75,6 +206,12 @@ class CreateDocumentEmbeddings:
     def _split_text(self, text: str) -> list[str]:
         return [segment.content for segment in self._split_structured(text)]
 
+    def _effective_body_limit(self, section: str | None) -> int:
+        if not section:
+            return self._chunk_size
+        overhead = len(SECTION_PREFIX_TEMPLATE.format(section=section))
+        return max(120, self._chunk_size - overhead)
+
     def _split_structured(self, text: str) -> list[_TextSegment]:
         cleaned = text.strip()
         if not cleaned:
@@ -89,91 +226,169 @@ class CreateDocumentEmbeddings:
         current_len = 0
         current_page: int | None = None
         current_section: str | None = None
+        current_has_body = False
+        current_heading_level: int | None = None
 
         def flush() -> None:
-            nonlocal current_parts, current_len
+            nonlocal current_parts, current_len, current_has_body, current_heading_level
             if not current_parts:
                 return
             joined = "\n\n".join(current_parts).strip()
             if joined:
-                segments.append(_TextSegment(content=joined, page=current_page, section=current_section))
+                contextual = _apply_section_context(joined, current_section)
+                segments.append(_TextSegment(content=contextual, page=current_page, section=current_section))
                 if len(segments) > MAX_DOCUMENT_CHUNKS:
                     raise ExtractionError("Document exceeds the indexing chunk limit.")
             current_parts = []
             current_len = 0
+            current_has_body = False
+            current_heading_level = None
 
-        for block_text, page, section, is_heading in blocks:
-            # Start a new chunk when crossing page or heading boundaries if buffer already has content.
+        for block in blocks:
+            block_text = block.text
+            page = block.page
+            section = block.section
+            is_heading = block.is_heading
+
+            # Start a new chunk when crossing page boundaries, or when crossing a new heading after body content
+            # (or at the same/higher level than the current heading).
+            should_flush_for_heading = (
+                is_heading
+                and section != current_section
+                and (
+                    current_has_body
+                    or (
+                        current_heading_level is not None
+                        and block.heading_level is not None
+                        and block.heading_level <= current_heading_level
+                    )
+                )
+            )
             if current_parts and (
                 (page is not None and current_page is not None and page != current_page)
-                or (is_heading and section != current_section)
+                or should_flush_for_heading
             ):
                 flush()
 
             if not current_parts:
                 current_page = page
                 current_section = section
+                current_heading_level = block.heading_level if is_heading else None
+            elif is_heading and section:
+                # Child heading immediately following a parent heading with no body in between:
+                # keep them glued together and update the chunk's section to the refined path.
+                current_section = section
+                current_heading_level = block.heading_level
 
-            if len(block_text) > self._chunk_size:
+            body_limit = self._effective_body_limit(current_section)
+
+            if len(block_text) > body_limit:
                 if current_parts:
                     flush()
                 current_page = page
                 current_section = section
-                for piece in self._split_oversized_block(block_text):
-                    segments.append(_TextSegment(content=piece, page=page, section=section))
+                current_heading_level = block.heading_level if is_heading else None
+                piece_limit = self._effective_body_limit(section)
+                for piece in self._split_oversized_block(block_text, max_size=piece_limit):
+                    contextual = _apply_section_context(piece, section)
+                    segments.append(_TextSegment(content=contextual, page=page, section=section))
                     if len(segments) > MAX_DOCUMENT_CHUNKS:
                         raise ExtractionError("Document exceeds the indexing chunk limit.")
                 continue
 
             separator_len = 2 if current_parts else 0
-            if current_parts and current_len + separator_len + len(block_text) > self._chunk_size:
+            if current_parts and current_len + separator_len + len(block_text) > body_limit:
                 prev_tail = self._overlap_tail("\n\n".join(current_parts))
                 flush()
                 current_page = page
                 current_section = section
-                if prev_tail and len(prev_tail) + 2 + len(block_text) <= self._chunk_size:
+                current_heading_level = block.heading_level if is_heading else None
+                next_limit = self._effective_body_limit(current_section)
+                if prev_tail and len(prev_tail) + 2 + len(block_text) <= next_limit:
                     current_parts = [prev_tail, block_text]
                     current_len = len(prev_tail) + 2 + len(block_text)
                 else:
                     current_parts = [block_text]
                     current_len = len(block_text)
+                current_has_body = not is_heading
             else:
                 current_parts.append(block_text)
                 current_len += separator_len + len(block_text)
+                if not is_heading:
+                    current_has_body = True
 
         flush()
         return segments
 
-    def _extract_blocks(self, text: str) -> list[tuple[str, int | None, str | None, bool]]:
-        """Parses `[page N]` markers and Markdown/DOCX headings into structured blocks."""
-        blocks: list[tuple[str, int | None, str | None, bool]] = []
+    def _extract_blocks(self, text: str) -> list[_StructuredBlock]:
+        """Parses `[page N]` markers and hierarchical headings into structured blocks."""
+        blocks: list[_StructuredBlock] = []
         active_page: int | None = None
+        heading_stack: list[tuple[int, str]] = []
         active_section: str | None = None
+        paragraph_lines: list[str] = []
+        in_code_fence = False
 
-        raw_paragraphs = re.split(r"\n{2,}", text)
-        for raw_para in raw_paragraphs:
-            para = raw_para.strip()
-            if not para:
+        def flush_paragraph() -> None:
+            nonlocal paragraph_lines
+            if not paragraph_lines:
+                return
+            joined = "\n".join(paragraph_lines).strip()
+            if joined:
+                blocks.append(
+                    _StructuredBlock(
+                        text=joined,
+                        page=active_page,
+                        section=active_section,
+                        is_heading=False,
+                    )
+                )
+            paragraph_lines = []
+
+        for raw_line in text.split("\n"):
+            stripped = raw_line.strip()
+
+            if stripped.startswith(("```", "~~~")):
+                in_code_fence = not in_code_fence
+                paragraph_lines.append(raw_line)
                 continue
-            lines = para.split("\n")
-            first_line = lines[0].strip()
-            page_match = PAGE_MARKER_RE.match(first_line)
-            if page_match:
-                active_page = int(page_match.group(1))
-                rest = "\n".join(lines[1:]).strip()
-                if not rest:
+
+            if not stripped:
+                if in_code_fence:
+                    paragraph_lines.append(raw_line)
+                else:
+                    flush_paragraph()
+                continue
+
+            if not in_code_fence:
+                page_match = PAGE_MARKER_RE.match(stripped)
+                if page_match:
+                    flush_paragraph()
+                    active_page = int(page_match.group(1))
                     continue
-                para = rest
-                lines = para.split("\n")
-                first_line = lines[0].strip()
 
-            heading_match = HEADING_RE.match(first_line)
-            if heading_match:
-                active_section = heading_match.group(2).strip()[:160]
-                blocks.append((para, active_page, active_section, True))
-            else:
-                blocks.append((para, active_page, active_section, False))
+                detected = _detect_heading(stripped)
+                if detected is not None:
+                    flush_paragraph()
+                    level, title = detected
+                    while heading_stack and heading_stack[-1][0] >= level:
+                        heading_stack.pop()
+                    heading_stack.append((level, title))
+                    active_section = _format_section_path(heading_stack)
+                    blocks.append(
+                        _StructuredBlock(
+                            text=stripped,
+                            page=active_page,
+                            section=active_section,
+                            is_heading=True,
+                            heading_level=level,
+                        )
+                    )
+                    continue
 
+            paragraph_lines.append(raw_line)
+
+        flush_paragraph()
         return blocks
 
     def _overlap_tail(self, text: str) -> str:
@@ -187,19 +402,41 @@ class CreateDocumentEmbeddings:
             return tail[space_idx + 1 :].strip()
         return tail
 
-    def _split_oversized_block(self, block: str) -> list[str]:
+    def _split_oversized_block(self, block: str, max_size: int | None = None) -> list[str]:
+        limit = max_size if max_size is not None else self._chunk_size
+
+        # Preserve line integrity for multi-line blocks (e.g. numbered lists, bullet lists, tables)
+        # so items like "4. Control de riesgos" are never split right after "4.".
+        lines = [line.strip() for line in block.split("\n") if line.strip()]
+        if len(lines) > 1 and all(len(line) <= limit for line in lines):
+            pieces: list[str] = []
+            buf: list[str] = []
+            buf_len = 0
+            for line in lines:
+                sep = 1 if buf else 0
+                if buf and buf_len + sep + len(line) > limit:
+                    pieces.append("\n".join(buf).strip())
+                    buf = [line]
+                    buf_len = len(line)
+                else:
+                    buf.append(line)
+                    buf_len += sep + len(line)
+            if buf:
+                pieces.append("\n".join(buf).strip())
+            return pieces
+
         sentences = [s.strip() for s in SENTENCE_BOUNDARY_RE.split(block) if s.strip()]
-        if len(sentences) > 1 and all(len(s) <= self._chunk_size for s in sentences):
+        if len(sentences) > 1 and all(len(s) <= limit for s in sentences):
             pieces: list[str] = []
             buf: list[str] = []
             buf_len = 0
             for sentence in sentences:
                 sep = 1 if buf else 0
-                if buf and buf_len + sep + len(sentence) > self._chunk_size:
+                if buf and buf_len + sep + len(sentence) > limit:
                     joined = " ".join(buf).strip()
                     pieces.append(joined)
                     tail = self._overlap_tail(joined)
-                    if tail and len(tail) + 1 + len(sentence) <= self._chunk_size:
+                    if tail and len(tail) + 1 + len(sentence) <= limit:
                         buf = [tail, sentence]
                         buf_len = len(tail) + 1 + len(sentence)
                     else:
@@ -216,7 +453,7 @@ class CreateDocumentEmbeddings:
         pieces = []
         start = 0
         while start < len(block):
-            end = min(start + self._chunk_size, len(block))
+            end = min(start + limit, len(block))
             piece = block[start:end].strip()
             if piece:
                 pieces.append(piece)

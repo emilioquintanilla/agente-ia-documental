@@ -1,7 +1,7 @@
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import type { Message } from "@/entities/conversation/model/types.ts";
 import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
-import { FileDown, MessageSquare, X } from "lucide-react";
+import { FileDown, Layers, MessageSquare, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
@@ -32,6 +32,7 @@ export function ChatPage({ onNavigate }: PageProps) {
     currentUser,
     documentClient,
     documentExportClient,
+    documentSearchClient,
     documentTransferClient,
     logout,
     storageScope,
@@ -65,7 +66,11 @@ export function ChatPage({ onNavigate }: PageProps) {
   } = useAgentExecution(agentClient);
 
   const transfers = useTransfers(documentTransferClient);
-  const conversationsState = useConversations(storageScope, conversationClient);
+  const conversationsState = useConversations(
+    storageScope,
+    conversationClient,
+    documentSearchClient,
+  );
   const {
     activeConversation,
     conversations,
@@ -235,21 +240,57 @@ export function ChatPage({ onNavigate }: PageProps) {
             onModeChange={setExecutionMode}
             onTemplateChange={setSelectedTemplateId}
           />
-          {activeConversation?.selectedDocuments?.length > 0 && (
-            <div className="selected-documents-chip">
-              <span>
-                {activeConversation.selectedDocuments
-                  .map((doc) => doc.filename)
-                  .join(", ")}
+          <div className="chat-scope-bar">
+            {activeConversation?.selectedDocuments?.length > 0 ? (
+              <>
+                <span className="chat-scope-label">
+                  <Layers size={13} aria-hidden="true" />
+                  <span>
+                    Buscando en ({activeConversation.selectedDocuments.length}):
+                  </span>
+                </span>
+                <div className="chat-scope-chips" role="list">
+                  {activeConversation.selectedDocuments.map((doc) => (
+                    <span
+                      key={doc.documentId}
+                      className="selected-documents-chip"
+                      role="listitem"
+                      title={doc.filename}
+                    >
+                      <span className="selected-documents-chip-name">
+                        {doc.filename}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedDocuments(
+                            activeConversation.selectedDocuments.filter(
+                              (item) => item.documentId !== doc.documentId,
+                            ),
+                          )
+                        }
+                        aria-label={`Quitar ${doc.filename} del chat`}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="chat-scope-reset-btn"
+                  onClick={() => setSelectedDocuments([])}
+                >
+                  Todos los documentos
+                </button>
+              </>
+            ) : (
+              <span className="chat-scope-pill chat-scope-pill--all">
+                <Layers size={13} aria-hidden="true" />
+                <span>Buscando en: Todos los documentos</span>
               </span>
-              <button
-                onClick={() => setSelectedDocuments([])}
-                aria-label="Quitar documentos seleccionados"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </header>
 
         <ChatMessages

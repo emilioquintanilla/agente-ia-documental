@@ -18,11 +18,32 @@ class SearchSimilarChunks:
 
     def execute(self, question: str, document_ids: list[str] | None = None) -> list[SearchResult]:
         query_vector = self._embedding_provider.embed_text(question)
+        unique_doc_ids = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+
+        if len(unique_doc_ids) >= 2:
+            per_doc_limit = max(3, min(self._limit, 5))
+            combined: list[SearchResult] = []
+            seen_chunks: set[str] = set()
+            for doc_id in unique_doc_ids:
+                doc_hits = self._vector_repository.search_similar(
+                    query_vector=query_vector,
+                    limit=per_doc_limit,
+                    min_score=self._min_score,
+                    document_ids=[doc_id],
+                    query_text=question,
+                )
+                for hit in doc_hits:
+                    if hit.chunk_id not in seen_chunks:
+                        seen_chunks.add(hit.chunk_id)
+                        combined.append(hit)
+            return combined
+
+        effective_limit = self._limit if unique_doc_ids else max(self._limit * 2, 8)
         return self._vector_repository.search_similar(
             query_vector=query_vector,
-            limit=self._limit,
+            limit=effective_limit,
             min_score=self._min_score,
-            document_ids=document_ids,
+            document_ids=unique_doc_ids or None,
             query_text=question,
         )
 
@@ -35,3 +56,13 @@ class SearchSimilarChunks:
             document_ids=document_ids,
             limit_per_document=limit_per_document,
         )
+
+    def get_adjacent_chunks(
+        self,
+        document_id: str,
+        chunk_indices: list[int],
+    ) -> list[SearchResult]:
+        fetcher = getattr(self._vector_repository, "get_adjacent_chunks", None)
+        if not callable(fetcher):
+            return []
+        return fetcher(document_id=document_id, chunk_indices=chunk_indices)

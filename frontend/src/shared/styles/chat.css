@@ -35,10 +35,9 @@
   overflow-wrap: anywhere;
 }
 
-.chat-local-header .selected-documents-chip {
+.chat-local-header .chat-scope-bar {
   flex: 1 0 100%;
-  margin: 0;
-  align-self: flex-start;
+  margin: 2px 0 0;
 }
 
 .messages {
@@ -794,20 +793,57 @@ button.citation-chip:hover {
   font-weight: 600;
 }
 
-.selected-documents-chip {
+.chat-scope-bar {
   display: flex;
-  min-width: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  color: var(--accent);
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.chat-scope-pill,
+.chat-scope-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--foreground-muted);
+}
+
+.chat-scope-pill--all {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--foreground-muted);
+}
+
+.chat-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.selected-documents-chip {
+  display: inline-flex;
+  min-width: 0;
+  max-width: min(260px, 100%);
+  align-items: center;
+  gap: 4px;
+  color: var(--foreground);
+  padding: 3px 4px 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
   background: var(--accent-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
 }
 
+.selected-documents-chip-name,
 .selected-documents-chip span {
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -818,10 +854,43 @@ button.citation-chip:hover {
   border: 0;
   display: grid;
   place-items: center;
-  color: inherit;
+  color: var(--foreground-muted);
   background: transparent;
-  min-width: 28px;
+  border-radius: 999px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.selected-documents-chip button:hover,
+.selected-documents-chip button:focus-visible {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.chat-scope-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
   min-height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.chat-scope-reset-btn:hover,
+.chat-scope-reset-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--surface-hover);
 }
 
 .export-history-trigger {

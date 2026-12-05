@@ -20,3 +20,10 @@ class VectorRepository(Protocol):
         limit_per_document: int,
     ) -> list[SearchResult]:
         ...
+
+    def get_adjacent_chunks(
+        self,
+        document_id: str,
+        chunk_indices: list[int],
+    ) -> list[SearchResult]:
+        ...
