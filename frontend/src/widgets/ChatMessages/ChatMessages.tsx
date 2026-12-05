@@ -126,7 +126,6 @@ export function ChatMessages({
               <button
                 key={item.id}
                 type="button"
-                aria-label={item.title}
                 onClick={() => onPrompt?.(item.prompt)}
               >
                 {renderQuickPromptIcon(item.icon)}
