@@ -25,21 +25,32 @@ def fuse_reciprocal_rank(
 
     rrf_scores: dict[str, float] = {}
     items: dict[str, SearchResult] = {}
+    channels: dict[str, str] = {}
+    fts_ranks: dict[str, float] = {}
     for rank, item in enumerate(vector_results, start=1):
         rrf_scores[item.chunk_id] = rrf_scores.get(item.chunk_id, 0.0) + 1.0 / (k + rank)
         items.setdefault(item.chunk_id, item)
+        channels[item.chunk_id] = "vector"
     for rank, item in enumerate(fts_results, start=1):
         rrf_scores[item.chunk_id] = rrf_scores.get(item.chunk_id, 0.0) + 1.0 / (k + rank)
         items.setdefault(item.chunk_id, item)
+        channels[item.chunk_id] = "hybrid" if item.chunk_id in channels else "fts"
+        raw_fts = (item.metadata or {}).get("fts_rank")
+        if isinstance(raw_fts, (int, float)):
+            fts_ranks[item.chunk_id] = float(raw_fts)
 
     ordered_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)[:limit]
-    return [
-        replace(
-            items[cid],
-            metadata={**(items[cid].metadata or {}), "rrf_score": round(rrf_scores[cid], 6)},
-        )
-        for cid in ordered_ids
-    ]
+    fused: list[SearchResult] = []
+    for cid in ordered_ids:
+        meta = {
+            **(items[cid].metadata or {}),
+            "rrf_score": round(rrf_scores[cid], 6),
+            "retrieval_channel": channels.get(cid, "vector"),
+        }
+        if cid in fts_ranks:
+            meta["fts_rank"] = fts_ranks[cid]
+        fused.append(replace(items[cid], metadata=meta))
+    return fused
 
 
 class VectorRepositoryPgVector:
@@ -79,7 +90,11 @@ class VectorRepositoryPgVector:
                 content=row.chunk_content,
                 score=float(row.score),
                 filename=(row.chunk_metadata or {}).get("filename"),
-                metadata=row.chunk_metadata or {},
+                metadata={
+                    **(row.chunk_metadata or {}),
+                    "retrieval_channel": "vector",
+                    "vector_score": float(row.score),
+                },
             )
             for row in vector_rows
         ]
@@ -97,6 +112,7 @@ class VectorRepositoryPgVector:
             DocumentEmbeddingModel.chunk_content,
             DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
             fts_rank,
+            score.label("vector_score"),
         ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
         fts_stmt = self._apply_access_filter(fts_stmt)
         if document_ids:
@@ -114,9 +130,14 @@ class VectorRepositoryPgVector:
                 chunk_id=str(row.chunk_id),
                 chunk_index=row.chunk_index,
                 content=row.chunk_content,
-                score=float(row.fts_rank),
+                score=float(row.vector_score),
                 filename=(row.chunk_metadata or {}).get("filename"),
-                metadata=row.chunk_metadata or {},
+                metadata={
+                    **(row.chunk_metadata or {}),
+                    "retrieval_channel": "fts",
+                    "vector_score": float(row.vector_score),
+                    "fts_rank": float(row.fts_rank),
+                },
             )
             for row in fts_rows
         ]

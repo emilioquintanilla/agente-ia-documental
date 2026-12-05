@@ -1,33 +1,21 @@
 import type { Source } from "@/entities/conversation/model/types.ts";
-import { ShieldCheck } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { FileText, ShieldCheck } from "lucide-react";
+
+import {
+  extractSourcePage,
+  extractSourceSection,
+  formatSourceRelevance,
+} from "./SourceExcerptModal";
 
 export function SourceList({
   sources,
   activeSourceIndex = null,
   onSelectSource,
-  onOpenSource,
 }: {
   sources?: Source[];
   activeSourceIndex?: number | null;
   onSelectSource?: (index: number | null) => void;
-  onOpenSource?: (source: Source) => void;
 }) {
-  const cardRefs = useRef<Array<HTMLDetailsElement | null>>([]);
-
-  useEffect(() => {
-    if (
-      activeSourceIndex !== null &&
-      activeSourceIndex >= 0 &&
-      cardRefs.current[activeSourceIndex]
-    ) {
-      cardRefs.current[activeSourceIndex]?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-      });
-    }
-  }, [activeSourceIndex]);
-
   if (!sources?.length) return null;
 
   return (
@@ -36,49 +24,50 @@ export function SourceList({
         <ShieldCheck size={14} aria-hidden="true" />
         <span>Fuentes verificadas ({sources.length})</span>
       </div>
-      {sources.map((source, index) => {
-        const isActive = activeSourceIndex === index;
-        const page = source.page ?? source.pageNumber ?? source.page_number;
-        return (
-          <details
-            ref={(el) => {
-              cardRefs.current[index] = el;
-            }}
-            className={`source-card ${isActive ? "active-source" : ""}`.trim()}
-            key={`${source.chunkId || source.chunk_id}-${index}`}
-            open={isActive ? true : undefined}
-            onToggle={(event) => {
-              if (!onSelectSource) return;
-              const target = event.currentTarget;
-              if (target.open) {
-                onSelectSource(index);
-              } else if (isActive) {
-                onSelectSource(null);
-              }
-            }}
-          >
-            <summary>
-              <span>
-                [{index + 1}]{" "}
-                {source.filename || source.documentId || source.document_id}
-                {page ? ` · Pág. ${page}` : ""}
-                {source.section ? ` · ${source.section}` : ""}
-              </span>
-              <strong>{Number(source.score).toFixed(3)}</strong>
-            </summary>
-            <p>{source.content}</p>
-            {onOpenSource ? (
-              <button
-                type="button"
-                className="source-open-button"
-                onClick={() => onOpenSource(source)}
-              >
-                {page ? `Abrir en página ${page}` : "Ver documento"}
-              </button>
-            ) : null}
-          </details>
-        );
-      })}
+      <div
+        className="source-badges"
+        role="group"
+        aria-label="Citas verificables"
+      >
+        {sources.map((source, index) => {
+          const isActive = activeSourceIndex === index;
+          const title =
+            source.filename ||
+            source.documentId ||
+            source.document_id ||
+            `Fuente ${index + 1}`;
+          const page = extractSourcePage(source);
+          const section = extractSourceSection(source);
+          const relevance = formatSourceRelevance(source.score);
+
+          return (
+            <button
+              key={`${source.chunkId || source.chunk_id || "src"}-${index}`}
+              type="button"
+              className={`source-badge ${isActive ? "active-source" : ""}`.trim()}
+              aria-pressed={isActive}
+              onClick={() => onSelectSource?.(index)}
+            >
+              <span className="source-badge-index">[{index + 1}]</span>
+              <FileText
+                size={13}
+                className="source-badge-icon"
+                aria-hidden="true"
+              />
+              <span className="source-badge-title">{title}</span>
+              {page !== null && (
+                <span className="source-badge-meta">Pág. {page}</span>
+              )}
+              {section !== null && (
+                <span className="source-badge-meta">{section}</span>
+              )}
+              {relevance !== null && (
+                <strong className="source-badge-score">{relevance}</strong>
+              )}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

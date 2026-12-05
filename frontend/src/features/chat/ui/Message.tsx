@@ -12,6 +12,7 @@ import {
 import { useState } from "react";
 
 import { SafeMarkdown } from "./SafeMarkdown";
+import { SourceExcerptModal } from "./SourceExcerptModal";
 import { SourceList } from "./SourceList";
 
 export function Message({
@@ -30,7 +31,8 @@ export function Message({
     null,
   );
   const [editorialReading, setEditorialReading] = useState(false);
-  const sourceCount = message.sources?.length || 0;
+  const sources = message.sources || [];
+  const sourceCount = sources.length;
 
   return (
     <article className={`message ${message.role}`}>
@@ -105,9 +107,15 @@ export function Message({
           </div>
         )}
         <SourceList
-          sources={message.sources}
+          sources={sources}
           activeSourceIndex={activeSourceIndex}
           onSelectSource={setActiveSourceIndex}
+        />
+        <SourceExcerptModal
+          sources={sources}
+          activeIndex={activeSourceIndex}
+          onClose={() => setActiveSourceIndex(null)}
+          onSelectIndex={(index) => setActiveSourceIndex(index)}
         />
       </div>
     </article>

@@ -13,8 +13,10 @@ from app.shared.errors import ExternalServiceError
 _PAGE_MARKER_RE = re.compile(r"\[page\s+(\d+)\]", re.IGNORECASE)
 
 INSUFFICIENT_EVIDENCE_ANSWER = (
-    "No encontré evidencia suficiente en los documentos autorizados para responder esta consulta. "
-    "Verifica que los documentos relevantes estén cargados y seleccionados, o reformula tu pregunta."
+    "No encontré evidencia suficiente en la documentación vigente para responder esta consulta; "
+    "este caso no está cubierto en los documentos autorizados disponibles. "
+    "Para evitar imprecisiones, te sugiero escalarlo a supervisión o verificar si corresponde "
+    "cargar la normativa o manual actualizado."
 )
 
 
@@ -36,6 +38,9 @@ ASSISTANT_ERROR_ANSWER = (
     "del modelo de embeddings local, y vuelve a intentarlo."
 )
 
+MIN_LEXICAL_FTS_RANK = 0.05
+MIN_LEXICAL_COSINE_FLOOR = 0.20
+
 
 class AskDocumentChat:
     def __init__(
@@ -43,10 +48,42 @@ class AskDocumentChat:
         search_similar_chunks: SearchSimilarChunks,
         llm_provider: LLMProvider,
         chat_history_repository: ChatHistoryRepository | None = None,
+        min_similarity_score: float = 0.0,
     ) -> None:
         self._search_similar_chunks = search_similar_chunks
         self._llm_provider = llm_provider
         self._chat_history_repository = chat_history_repository
+        self._min_similarity_score = max(0.0, min(1.0, float(min_similarity_score)))
+
+    def _is_result_relevant(self, result) -> bool:
+        """Evaluates chunk relevance against direct cosine similarity (never RRF score)."""
+        if self._min_similarity_score <= 0.0:
+            return True
+        meta = result.metadata or {}
+        raw_vector_score = meta.get("vector_score")
+        cosine_score = (
+            float(raw_vector_score)
+            if isinstance(raw_vector_score, (int, float))
+            else float(result.score)
+        )
+        if cosine_score >= self._min_similarity_score:
+            return True
+
+        channel = meta.get("retrieval_channel")
+        raw_fts_rank = meta.get("fts_rank")
+        if (
+            channel in ("fts", "hybrid")
+            and isinstance(raw_fts_rank, (int, float))
+            and float(raw_fts_rank) >= MIN_LEXICAL_FTS_RANK
+            and cosine_score >= max(MIN_LEXICAL_COSINE_FLOOR, self._min_similarity_score * 0.6)
+        ):
+            return True
+        return False
+
+    def _filter_relevant_results(self, results: list, mode: str) -> list:
+        if mode == "summary" or self._min_similarity_score <= 0.0:
+            return results
+        return [result for result in results if self._is_result_relevant(result)]
 
     @staticmethod
     def _extract_source(result) -> AnswerSource:
@@ -92,6 +129,7 @@ class AskDocumentChat:
         try:
             mode = "summary" if self._is_summary_request(question) and document_ids else "qa"
             results = self._get_context(question, document_ids=document_ids, mode=mode)
+            results = self._filter_relevant_results(results, mode=mode)
             results = [
                 replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
                 for result in results[:MAX_CONTEXT_CHUNKS]
@@ -136,6 +174,7 @@ class AskDocumentChat:
         try:
             mode = "summary" if self._is_summary_request(question) and document_ids else "qa"
             results = self._get_context(question, document_ids=document_ids, mode=mode)
+            results = self._filter_relevant_results(results, mode=mode)
             results = [
                 replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
                 for result in results[:MAX_CONTEXT_CHUNKS]
