@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     max_chunk_size: int = 1200
     chunk_overlap: int = 160
     vector_search_limit: int = Field(default=5, ge=1, le=MAX_CONTEXT_CHUNKS)
-    min_similarity_score: float = 0.0
+    min_similarity_score: float = Field(default=0.35, ge=0.0, le=1.0)
 
     db_pool_min_size: int = 1
     db_pool_max_size: int = 10

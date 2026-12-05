@@ -2,14 +2,21 @@ import type {
   Message as ChatMessage,
   Conversation,
 } from "@/entities/conversation/model/types.ts";
+import {
+  QUICK_PROMPTS,
+  type QuickPromptIcon,
+} from "@/features/chat/config/quickPrompts.ts";
 import type { useExports } from "@/features/document-export/useExports.ts";
 import { brandSymbolUrl } from "@/shared/components/Brand/Brand.tsx";
 import {
   ArrowUpRight,
+  ClipboardList,
   FileSearch,
   FileText,
   ListChecks,
   Loader2,
+  Scale,
+  ShieldAlert,
 } from "lucide-react";
 import type { RefObject } from "react";
 interface ChatMessagesProps {
@@ -28,6 +35,31 @@ interface ChatMessagesProps {
 }
 
 import { Message } from "@/features/chat/ui/Message.tsx";
+
+function renderQuickPromptIcon(icon: QuickPromptIcon) {
+  switch (icon) {
+    case "summary":
+      return <FileText className="prompt-icon" size={18} aria-hidden="true" />;
+    case "obligations":
+      return (
+        <ListChecks className="prompt-icon" size={18} aria-hidden="true" />
+      );
+    case "sources":
+      return (
+        <FileSearch className="prompt-icon" size={18} aria-hidden="true" />
+      );
+    case "steps":
+      return (
+        <ClipboardList className="prompt-icon" size={18} aria-hidden="true" />
+      );
+    case "exceptions":
+      return (
+        <ShieldAlert className="prompt-icon" size={18} aria-hidden="true" />
+      );
+    case "compare":
+      return <Scale className="prompt-icon" size={18} aria-hidden="true" />;
+  }
+}
 
 export function ChatMessages({
   hasOlderMessages,
@@ -90,40 +122,25 @@ export function ChatMessages({
             en tus documentos.
           </p>
           <div className="blandskron-prompt-actions">
-            <button
-              type="button"
-              onClick={() =>
-                onPrompt?.("Resume los puntos principales de mis documentos.")
-              }
-            >
-              <FileText className="prompt-icon" size={18} />
-              <span>Resumir un documento</span>
-              <ArrowUpRight className="prompt-arrow" size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onPrompt?.(
-                  "¿Cuáles son los plazos y obligaciones de estos documentos?",
-                )
-              }
-            >
-              <ListChecks className="prompt-icon" size={18} />
-              <span>Identificar obligaciones</span>
-              <ArrowUpRight className="prompt-arrow" size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onPrompt?.(
-                  "Busca la información relevante e indica sus fuentes.",
-                )
-              }
-            >
-              <FileSearch className="prompt-icon" size={18} />
-              <span>Consultar con fuentes</span>
-              <ArrowUpRight className="prompt-arrow" size={16} />
-            </button>
+            {QUICK_PROMPTS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={item.title}
+                onClick={() => onPrompt?.(item.prompt)}
+              >
+                {renderQuickPromptIcon(item.icon)}
+                <span className="prompt-card-text">
+                  <span className="prompt-card-title">{item.title}</span>
+                  <span className="prompt-card-desc">{item.description}</span>
+                </span>
+                <ArrowUpRight
+                  className="prompt-arrow"
+                  size={16}
+                  aria-hidden="true"
+                />
+              </button>
+            ))}
           </div>
         </div>
       )}

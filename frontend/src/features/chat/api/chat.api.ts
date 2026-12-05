@@ -5,20 +5,49 @@ interface SourceDto {
   chunk_id?: string;
   content?: string;
   score?: number;
-  filename?: string;
+  filename?: string | null;
+  page?: number | null;
+  section?: string | null;
+  chunk_index?: number | null;
+  rrf_score?: number | null;
 }
 interface ChatAskResponseDto {
   answer?: string;
   sources?: SourceDto[];
   provider_status?: string;
 }
-function normalizeSource(source: SourceDto = {}) {
+export function normalizeSource(source: SourceDto = {}) {
+  const page =
+    typeof source.page === "number" &&
+    Number.isInteger(source.page) &&
+    source.page >= 1
+      ? source.page
+      : null;
+  const section =
+    typeof source.section === "string" && source.section.trim()
+      ? source.section.trim()
+      : null;
+  const chunkIndex =
+    typeof source.chunk_index === "number" &&
+    Number.isInteger(source.chunk_index) &&
+    source.chunk_index >= 0
+      ? source.chunk_index
+      : null;
+  const rrfScore =
+    typeof source.rrf_score === "number" && Number.isFinite(source.rrf_score)
+      ? source.rrf_score
+      : null;
+
   return {
     documentId: source.document_id || "",
     chunkId: source.chunk_id,
     content: source.content || "",
     score: Number(source.score || 0),
     filename: source.filename || null,
+    page,
+    section,
+    chunkIndex,
+    rrfScore,
   };
 }
 

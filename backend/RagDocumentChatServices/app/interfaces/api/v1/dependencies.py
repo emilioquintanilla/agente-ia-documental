@@ -67,4 +67,5 @@ def get_ask_document_chat(
         search_similar_chunks=search_similar_chunks,
         llm_provider=build_llm_provider(settings, effective=active_provider_config),
         chat_history_repository=ChatHistoryRepositoryPg(session, current_user=current_user),
+        min_similarity_score=settings.min_similarity_score,
     )
