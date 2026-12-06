@@ -181,3 +181,170 @@ def test_custom_search_stub_still_honors_max_context_chunks_24():
     answer = chat.execute("New question")
     assert len(answer.sources) == 24
     assert all(len(src.content) == 1200 for src in answer.sources)
+
+
+def test_anti_noise_deprioritizes_empty_dividers_and_general_toc_without_penalizing_operational_lists():
+    from app.application.chat.use_cases.ask_document_chat import _is_low_substance_chunk
+
+    divider = _chunk(
+        "doc-ia",
+        3,
+        "[Documento: Máster en IA Financiera y Análisis de Datos | Sección: 10/ Datos Clave del Programa]\n"
+        "10/ Datos Clave del Programa\nMáster en IA Financiera y Análisis de Datos",
+        0.86,
+        "10/ Datos Clave del Programa",
+        "Máster-en-IA-Financiera-y-Análisis-de-Datos.md",
+    )
+    toc = _chunk(
+        "doc-ia",
+        1,
+        "Índice\n01/ Bienvenida\n02/ Programa\n03/ Metodología\n10/ Datos Clave del Programa",
+        0.84,
+        "Índice",
+        "Máster-en-IA-Financiera-y-Análisis-de-Datos.md",
+    )
+    real_datos_clave = _chunk(
+        "doc-ia",
+        15,
+        "[Documento: Máster en IA Financiera y Análisis de Datos | Sección: Datos Clave]\n"
+        "Modalidad: ONLINE. Comienzo del Máster: Septiembre 2026. Duración: 9 meses. "
+        "Acceso al PDDI y acompañamiento con tutores financieros especializados en IA aplicada.",
+        0.79,
+        "Datos Clave",
+        "Máster-en-IA-Financiera-y-Análisis-de-Datos.md",
+    )
+    operational_list = _chunk(
+        "doc-fin",
+        33,
+        "[Documento: Finanzas y Dirección Financiera | Sección: 5 FINANCIACIÓN ALTERNATIVA]\n"
+        "1. Verificar solvencia y flujo de caja operativo.\n"
+        "2. Evaluar emisión de pagarés en el MARF.\n"
+        "3. Contrastar condiciones con líneas de crédito bancarias.\n"
+        "4. Presentar informe al comité financiero.",
+        0.80,
+        "5 FINANCIACIÓN ALTERNATIVA",
+        "Finanzas-y-Dirección-Financiera.md",
+    )
+
+    assert _is_low_substance_chunk(divider) is True
+    assert _is_low_substance_chunk(toc) is True
+    assert _is_low_substance_chunk(real_datos_clave) is False
+    # Numbered operational / subtopic lists MUST NEVER be penalized as TOC/noise!
+    assert _is_low_substance_chunk(operational_list) is False
+
+    repo = _FakeVectorRepo(
+        search_hits=[divider, toc, real_datos_clave],
+        all_chunks=[toc, divider, real_datos_clave],
+    )
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=1, min_score=0.35)
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    answer = chat.execute("¿Cuáles son los datos clave del máster de IA?")
+    assert answer.provider_status == "ok"
+    assert answer.sources[0].chunk_index == 15
+
+
+def test_comparative_technical_sheet_mode_returns_balanced_substantive_chunks_within_conservative_groq_budget():
+    from app.application.chat.use_cases.ask_document_chat import (
+        MAX_COMPARATIVE_CONTEXT_CHARS,
+        MAX_COMPARATIVE_CONTEXT_CHUNKS,
+    )
+
+    class _AuthorizedVectorRepo(_FakeVectorRepo):
+        def __init__(self, search_hits, all_chunks, authorized_docs):
+            super().__init__(search_hits, all_chunks)
+            self._authorized_docs = authorized_docs
+
+        def list_authorized_documents(self, limit=24):
+            return self._authorized_docs[:limit]
+
+    ia_divider = _chunk(
+        "doc-ia",
+        3,
+        "10/ Datos Clave del Programa\nMáster en IA Financiera y Análisis de Datos",
+        0.88,
+        "10/ Datos Clave del Programa",
+        "Máster-en-IA-Financiera-y-Análisis-de-Datos.md",
+    )
+    ia_chunks = [
+        ia_divider,
+        _chunk("doc-ia", 15, "Datos Clave: Modalidad ONLINE. Comienzo: Septiembre 2026. Duración: 9 meses. Acceso al PDDI y proyectos prácticos en Python financiero.", 0.80, "Datos Clave", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+        _chunk("doc-ia", 2, "Objetivos del programa: capacitar en inteligencia artificial aplicada a banca, riesgos, forecasting y analítica avanzada de datos financieros.", 0.77, "Objetivos", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+        _chunk("doc-ia", 8, "Metodología: clases en directo, casos reales con LLMs financieros, mentoría individual y proyecto fin de máster aplicado.", 0.74, "Metodología", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+        _chunk("doc-ia", 12, "Plan de estudios: 10 módulos especializados en machine learning financiero, valoración cuantitativa y automatización de reporting.", 0.72, "Plan de Estudios", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+    ]
+    fin_chunks = [
+        _chunk("doc-fin", 1, "Datos Clave del Máster en Finanzas y Dirección Financiera: Modalidad Online y Presencial. Duración: 12 meses. Titulación propia de dirección financiera.", 0.79, "Datos Clave", "Finanzas-y-Dirección-Financiera.md"),
+        _chunk("doc-fin", 4, "Dirigido a directores financieros, controllers y analistas que buscan liderar decisiones de inversión, financiación corporativa y tesorería.", 0.75, "Dirigido a", "Finanzas-y-Dirección-Financiera.md"),
+        _chunk("doc-fin", 9, "Estructura del programa: 12 módulos que cubren valoración de empresas, fusiones y adquisiciones, gobierno corporativo y control de gestión.", 0.73, "Estructura", "Finanzas-y-Dirección-Financiera.md"),
+        _chunk("doc-fin", 14, "Metodología práctica basada en el método del caso, simuladores financieros corporativos y resolución de operaciones reales de M&A.", 0.71, "Metodología", "Finanzas-y-Dirección-Financiera.md"),
+    ]
+
+    all_chunks = [*ia_chunks, *fin_chunks]
+    repo = _AuthorizedVectorRepo(
+        search_hits=all_chunks,
+        all_chunks=all_chunks,
+        authorized_docs=[
+            ("doc-ia", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+            ("doc-fin", "Finanzas-y-Dirección-Financiera.md"),
+        ],
+    )
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    answer = chat.execute("Realizar una ficha técnica de cada máster", document_ids=[])
+    assert answer.provider_status == "ok"
+
+    ia_sources = [s for s in answer.sources if s.document_id == "doc-ia"]
+    fin_sources = [s for s in answer.sources if s.document_id == "doc-fin"]
+    assert len(ia_sources) >= 4
+    assert len(fin_sources) >= 4
+    # Real Datos Clave (chunk 15) MUST be included and the empty 125-char divider (chunk 3) must NOT crowd out substantive chunks.
+    assert any(s.chunk_index == 15 for s in ia_sources)
+    assert len(answer.sources) <= MAX_COMPARATIVE_CONTEXT_CHUNKS
+    assert sum(len(s.content) for s in answer.sources) <= MAX_COMPARATIVE_CONTEXT_CHARS
+    assert len({s.chunk_id for s in answer.sources}) == len(answer.sources)
+
+
+def test_comparative_mode_with_more_than_four_documents_filters_top_relevant_by_similarity_and_title():
+    from app.application.chat.use_cases.ask_document_chat import MAX_COMPARATIVE_DOCS
+
+    class _LargeLibraryRepo(_FakeVectorRepo):
+        def __init__(self, search_hits, all_chunks, authorized_docs):
+            super().__init__(search_hits, all_chunks)
+            self._authorized_docs = authorized_docs
+
+        def list_authorized_documents(self, limit=24):
+            return self._authorized_docs[:limit]
+
+    authorized_docs = [
+        ("doc-1", "Master-IA-Financiera.md"),
+        ("doc-2", "Master-Direccion-Financiera.md"),
+        ("doc-3", "Manual-Seguridad-Industrial.pdf"),
+        ("doc-4", "Politica-Vacaciones-RRHH.pdf"),
+        ("doc-5", "Guia-Soporte-TI.pdf"),
+        ("doc-6", "Protocolo-Logistica.pdf"),
+    ]
+    chunks = [
+        _chunk("doc-1", 0, "Datos Clave del Máster en IA Financiera: duración 9 meses, modalidad online, enfoque en analítica.", 0.85, "Datos Clave", "Master-IA-Financiera.md"),
+        _chunk("doc-1", 1, "Plan de estudios de IA Financiera: modelos predictivos, riesgo crediticio y automatización.", 0.81, "Plan", "Master-IA-Financiera.md"),
+        _chunk("doc-2", 0, "Datos Clave del Máster en Dirección Financiera: duración 12 meses, enfoque en tesorería y M&A.", 0.82, "Datos Clave", "Master-Direccion-Financiera.md"),
+        _chunk("doc-2", 1, "Plan de estudios de Dirección Financiera: valoración, financiación alternativa y gobierno corporativo.", 0.78, "Plan", "Master-Direccion-Financiera.md"),
+        _chunk("doc-3", 0, "Normativa de seguridad industrial en planta y uso de casco obligatorio para operarios.", 0.20, "Seguridad", "Manual-Seguridad-Industrial.pdf"),
+        _chunk("doc-4", 0, "Calendario de vacaciones anuales y solicitud de permisos retribuidos del personal.", 0.18, "Vacaciones", "Politica-Vacaciones-RRHH.pdf"),
+        _chunk("doc-5", 0, "Mesa de ayuda TI para restablecimiento de contraseñas y configuración de VPN.", 0.15, "Soporte", "Guia-Soporte-TI.pdf"),
+        _chunk("doc-6", 0, "Procedimiento de recepción de mercancía en almacén y control de inventario.", 0.12, "Logística", "Protocolo-Logistica.pdf"),
+    ]
+
+    repo = _LargeLibraryRepo(search_hits=chunks, all_chunks=chunks, authorized_docs=authorized_docs)
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    answer = chat.execute("Detállame las diferencias de cada máster financiero", document_ids=[])
+    assert answer.provider_status == "ok"
+    docs_returned = {s.document_id for s in answer.sources}
+    assert docs_returned == {"doc-1", "doc-2"}
+    assert len(docs_returned) <= MAX_COMPARATIVE_DOCS

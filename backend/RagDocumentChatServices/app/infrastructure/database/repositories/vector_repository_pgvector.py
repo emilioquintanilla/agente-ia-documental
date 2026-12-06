@@ -221,6 +221,25 @@ class VectorRepositoryPgVector:
             for row in rows
         ]
 
+    def list_authorized_documents(
+        self,
+        limit: int = 24,
+    ) -> list[tuple[str, str]]:
+        """Lists distinct indexed document_id and filename pairs accessible to the current user."""
+        filename_expr = func.min(DocumentEmbeddingModel.metadata_["filename"].astext).label("filename")
+        statement = self._session.query(
+            DocumentEmbeddingModel.document_id,
+            filename_expr,
+        ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+        statement = self._apply_access_filter(statement)
+        rows = (
+            statement.group_by(DocumentEmbeddingModel.document_id)
+            .order_by(DocumentEmbeddingModel.document_id.asc())
+            .limit(max(1, limit))
+            .all()
+        )
+        return [(str(row.document_id), str(row.filename or "")) for row in rows]
+
     def _apply_access_filter(self, statement):
         if is_superadmin_user(self._current_user):
             return statement

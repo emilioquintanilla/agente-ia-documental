@@ -45,13 +45,20 @@ DEFAULT_SEED_LIMIT = 5
 MAX_MULTIDOC_SEEDS = 8
 MAX_EXPANDED_CONTEXT_CHUNKS = 12
 MAX_EXPANDED_CONTEXT_CHARS = 14_400
+MAX_COMPARATIVE_CONTEXT_CHUNKS = 14
+MAX_COMPARATIVE_CONTEXT_CHARS = 15_000
+MAX_COMPARATIVE_DOCS = 4
 MAX_NEIGHBOR_SEEDS = 3
 GLOBAL_DIVERSITY_SCORE_GAP = 0.15
+LOW_SUBSTANCE_BODY_MIN_CHARS = 110
+LOW_SUBSTANCE_RANK_PENALTY = 0.25
 
 COMPARE_KEYWORDS = (
     "compara",
     "comparar",
     "comparacion",
+    "comparativo",
+    "comparativa",
     "diferencia",
     "diferencias",
     "contrasta",
@@ -60,12 +67,64 @@ COMPARE_KEYWORDS = (
     " vs ",
     "ambos documentos",
     "entre los documentos",
+    "cuadro comparativo",
+    "tabla comparativa",
 )
+SHEET_OVERVIEW_KEYWORDS = (
+    "ficha tecnica",
+    "fichas tecnicas",
+    "ficha de cada",
+    "ficha de los",
+    "cada master",
+    "cada programa",
+    "cada documento",
+    "cada manual",
+    "cada archivo",
+    "cada uno",
+    "resumen de cada",
+    "detalla cada",
+    "ambos master",
+    "ambos programas",
+)
+KEY_FACT_SIGNALS = (
+    "datos clave",
+    "modalidad",
+    "duracion",
+    "comienzo",
+    "fecha de inicio",
+    "titulacion",
+    "dirigido a",
+    "objetivos",
+    "metodologia",
+    "creditos",
+    "ects",
+    "plan de estudios",
+    "estructura del programa",
+)
+_TITLE_STOPWORDS = {
+    "de", "del", "la", "las", "el", "los", "y", "en", "con", "por", "para", "un", "una", "unos", "unas",
+    "sobre", "entre", "cada", "todos", "todas", "ambos", "ambas", "ficha", "tecnica", "fichas", "tecnicas",
+    "compara", "comparar", "comparativa", "comparativo", "diferencia", "diferencias", "detalla", "detallame",
+    "realizar", "hacer", "haz", "hazme", "dame", "cuales", "son", "documento", "documentos", "archivo", "archivos",
+}
 _MAJOR_MODULE_RE = re.compile(
     r"^(?:m[oó]dulo|cap[ií]tulo|unidad|bloque|parte)\b",
     re.IGNORECASE,
 )
 _NUMBERED_SUBSECTION_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
+_CONTEXT_HEADER_PREFIX_RE = re.compile(r"^\[(?:Documento|Sección):[^\]]*\]\s*\n?")
+_TOC_TITLE_RE = re.compile(
+    r"^(?:#{1,6}\s*)?(?:\d{1,2}\s*[/.)]\s*)?(?:[ií]ndice(?:\s+general)?|tabla\s+de\s+contenidos?|contenidos?|sumario|programa)\s*$",
+    re.IGNORECASE,
+)
+_TOC_LINE_RE = re.compile(r"^(?:(?:\d{1,2}\s*/\s*\S.+)|(?:.+\.{3,}\s*\d{1,3}\s*))$")
+_SLIDE_DIVIDER_LINE_RE = re.compile(r"^(?:#{1,6}\s*)?\d{1,2}\s*/\s*\S.+$")
+_MD_HEADING_LINE_RE = re.compile(r"^#{1,6}\s+.+$")
+_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+
+
+def _normalize_ascii(text: str) -> str:
+    return unicodedata.normalize("NFKD", (text or "").lower()).encode("ascii", "ignore").decode("ascii")
 
 
 def _cosine_of(result) -> float:
@@ -74,6 +133,84 @@ def _cosine_of(result) -> float:
     if isinstance(raw_vector_score, (int, float)):
         return float(raw_vector_score)
     return float(result.score)
+
+
+def _strip_context_prefix(content: str) -> str:
+    return _CONTEXT_HEADER_PREFIX_RE.sub("", content or "", count=1).strip()
+
+
+def _token_set(text: str) -> set[str]:
+    return set(_TOKEN_RE.findall(_normalize_ascii(text)))
+
+
+def _is_low_substance_chunk(result) -> bool:
+    """Identifies empty slide/cover dividers (<110 useful chars) and general TOC chunks without penalizing lists."""
+    body = _strip_context_prefix(result.content or "")
+    if not body:
+        return True
+
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    if not lines:
+        return True
+
+    meta = result.metadata or {}
+    section = str(meta.get("section") or "").strip()
+    section_leaf = section.split(" > ")[-1].strip() if section else ""
+
+    # 1. General Table of Contents (TOC): explicit TOC title or >=4 slide-index ("01/ ...") / dotted-page lines.
+    # Numbered subtopic lists ("1. ...", "2. ...") or operational step lists do NOT match _TOC_LINE_RE.
+    if section_leaf and _TOC_TITLE_RE.match(section_leaf):
+        toc_matches = sum(1 for line in lines if _TOC_LINE_RE.match(line))
+        if toc_matches >= 2 or len(body) < 220:
+            return True
+    if _TOC_TITLE_RE.match(lines[0]) and len(lines) >= 2:
+        toc_matches = sum(1 for line in lines[1:] if _TOC_LINE_RE.match(line))
+        if toc_matches >= 2 or len(body) < 220:
+            return True
+    if len(lines) >= 4:
+        toc_line_count = sum(1 for line in lines if _TOC_LINE_RE.match(line))
+        if (toc_line_count / len(lines)) >= 0.70:
+            return True
+
+    # 2. Empty slide/cover divider (<110 useful chars after excluding heading lines and repeated title/filename).
+    raw_filename = str(result.filename or meta.get("filename") or "")
+    title_tokens = _token_set(re.sub(r"\.[a-z0-9]{1,5}$", "", raw_filename, flags=re.IGNORECASE)) | _token_set(section_leaf)
+
+    useful_lines: list[str] = []
+    for line in lines:
+        if _MD_HEADING_LINE_RE.match(line) or _SLIDE_DIVIDER_LINE_RE.match(line):
+            continue
+        line_tokens = _token_set(line)
+        if title_tokens and line_tokens and (len(line_tokens & title_tokens) / len(line_tokens)) >= 0.85:
+            continue
+        useful_lines.append(line)
+
+    useful_text = " ".join(useful_lines).strip()
+    return len(useful_text) < LOW_SUBSTANCE_BODY_MIN_CHARS and len(body) < 220
+
+
+def _rank_priority(result) -> float:
+    """Sorting score that penalizes empty dividers/general TOCs while keeping cosine scores untouched."""
+    base = _cosine_of(result)
+    return base - (LOW_SUBSTANCE_RANK_PENALTY if _is_low_substance_chunk(result) else 0.0)
+
+
+def _title_overlap_score(question: str, filename: str) -> float:
+    q_tokens = {tok for tok in _token_set(question) if tok not in _TITLE_STOPWORDS}
+    f_tokens = {tok for tok in _token_set(re.sub(r"\.[a-z0-9]{1,5}$", "", filename, flags=re.IGNORECASE)) if tok not in _TITLE_STOPWORDS}
+    if not q_tokens or not f_tokens:
+        return 0.0
+    return len(q_tokens & f_tokens) / max(1, min(len(q_tokens), len(f_tokens)))
+
+
+def _key_fact_bonus(result) -> float:
+    """Scores substantive chunks that contain technical-sheet / key-program facts (e.g. Datos Clave)."""
+    if _is_low_substance_chunk(result):
+        return -1.0
+    normalized = _normalize_ascii(f"{(result.metadata or {}).get('section') or ''} {result.content or ''}")
+    hits = sum(1 for signal in KEY_FACT_SIGNALS if signal in normalized)
+    length_bonus = 0.25 if len(_strip_context_prefix(result.content or "")) >= 220 else 0.0
+    return hits * 0.5 + length_bonus
 
 
 def _section_parts(section: str | None) -> list[str]:
@@ -133,6 +270,19 @@ def _is_compatible_neighbor_section(
         ):
             return True
 
+    # 6. Defensive fallback for irregular/pre-reindex docs: a major module header followed immediately by
+    # flat numbered subtopics ("1. ...", "2. ...", "3. ...", "4. ...").
+    seed_leaf = seed_parts[-1]
+    neighbor_leaf = neighbor_parts[-1]
+    if (
+        len(neighbor_parts) == 1
+        and (_looks_like_major_all_caps(seed_leaf) or _MAJOR_MODULE_RE.match(seed_leaf))
+        and _NUMBERED_SUBSECTION_RE.match(neighbor_leaf)
+        and not _MAJOR_MODULE_RE.match(neighbor_leaf)
+        and not _looks_like_major_all_caps(neighbor_leaf)
+    ):
+        return True
+
     return False
 
 
@@ -185,15 +335,18 @@ class AskDocumentChat:
         if not relevant_results:
             return []
 
+        # Prioritize substantive chunks over empty slide dividers / general TOCs without dropping fallback results.
+        prioritized = sorted(relevant_results, key=_rank_priority, reverse=True)
+
         unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
         grouped: dict[str, list] = {}
-        for item in relevant_results:
+        for item in prioritized:
             grouped.setdefault(item.document_id, []).append(item)
 
-        # Preserve internal relevance ordering inside each document group, and rank documents by best cosine score.
+        # Preserve substantive priority inside each document group, and rank documents by best substantive score.
         ordered_doc_ids = sorted(
             grouped.keys(),
-            key=lambda doc_id: max(_cosine_of(hit) for hit in grouped[doc_id]),
+            key=lambda doc_id: max(_rank_priority(hit) for hit in grouped[doc_id]),
             reverse=True,
         )
 
@@ -205,7 +358,7 @@ class AskDocumentChat:
         )
 
         if len(ordered_doc_ids) <= 1:
-            return relevant_results[:seed_limit]
+            return prioritized[:seed_limit]
 
         is_comparison = self._is_comparison_request(question)
 
@@ -238,7 +391,7 @@ class AskDocumentChat:
             if is_comparison or max(_cosine_of(hit) for hit in grouped[doc_id]) >= best_global_score - GLOBAL_DIVERSITY_SCORE_GAP
         ]
         if len(competitive_docs) <= 1:
-            return relevant_results[:seed_limit]
+            return prioritized[:seed_limit]
 
         base = min(seed_limit, DEFAULT_SEED_LIMIT)
         target = max(6, base) if is_comparison else base
@@ -263,13 +416,175 @@ class AskDocumentChat:
 
         # Fill any leftover slots from remaining relevant hits without violating relevance gate.
         seen_ids = {item.chunk_id for item in balanced}
-        for item in relevant_results:
+        for item in prioritized:
             if len(balanced) >= target:
                 break
             if item.chunk_id not in seen_ids:
                 seen_ids.add(item.chunk_id)
                 balanced.append(item)
         return balanced
+
+    def _select_comparative_target_docs(
+        self,
+        question: str,
+        document_ids: list[str] | None,
+        relevant_initial: list,
+    ) -> list[str]:
+        """Selects 2..4 relevant target documents for comparative/technical-sheet queries (scalable for >4 docs)."""
+        unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+
+        best_score_by_doc: dict[str, float] = {}
+        filename_by_doc: dict[str, str] = {}
+        for item in relevant_initial:
+            score = _rank_priority(item)
+            if item.document_id not in best_score_by_doc or score > best_score_by_doc[item.document_id]:
+                best_score_by_doc[item.document_id] = score
+            if item.filename and item.document_id not in filename_by_doc:
+                filename_by_doc[item.document_id] = item.filename
+
+        if len(unique_selected) >= 2:
+            # Explicit chips: keep only selected docs that actually passed MIN_SIMILARITY_SCORE.
+            relevant_selected = [doc_id for doc_id in unique_selected if doc_id in best_score_by_doc]
+            relevant_selected.sort(key=lambda doc_id: best_score_by_doc[doc_id], reverse=True)
+            return relevant_selected[:MAX_COMPARATIVE_DOCS]
+
+        lister = getattr(self._search_similar_chunks, "list_authorized_documents", None)
+        authorized = lister(limit=24) if callable(lister) else []
+        if not authorized:
+            ordered = sorted(best_score_by_doc, key=lambda doc_id: best_score_by_doc[doc_id], reverse=True)
+            return ordered[:MAX_COMPARATIVE_DOCS]
+
+        # Library with 2..4 documents: include all authorized docs as candidates.
+        if len(authorized) <= MAX_COMPARATIVE_DOCS:
+            return [doc_id for doc_id, _ in authorized]
+
+        # Library with >4 documents: rank by semantic hit score + filename/title overlap and keep top 2..4.
+        scored_docs: list[tuple[float, str]] = []
+        for doc_id, fname in authorized:
+            sem_score = best_score_by_doc.get(doc_id, 0.0)
+            title_score = _title_overlap_score(question, fname or filename_by_doc.get(doc_id, ""))
+            combined = sem_score + 0.35 * title_score
+            if combined > 0.0:
+                scored_docs.append((combined, doc_id))
+
+        scored_docs.sort(key=lambda pair: pair[0], reverse=True)
+        return [doc_id for _, doc_id in scored_docs[:MAX_COMPARATIVE_DOCS]]
+
+    def _prepare_comparative_context(
+        self,
+        question: str,
+        document_ids: list[str] | None,
+        relevant_initial: list,
+    ) -> list | None:
+        """Builds balanced 4-5 substantive chunks/doc context within conservative Groq budget (<=14 chunks / <=15k chars)."""
+        target_doc_ids = self._select_comparative_target_docs(question, document_ids, relevant_initial)
+        if len(target_doc_ids) < 2:
+            return None
+
+        # Fetch per-document semantic+FTS hits and apply MIN_SIMILARITY_SCORE gate per document.
+        try:
+            per_doc_search = self._search_similar_chunks.execute(
+                question,
+                document_ids=target_doc_ids,
+                per_doc_limit=6,
+            )
+        except TypeError:
+            per_doc_search = self._search_similar_chunks.execute(question, document_ids=target_doc_ids)
+        per_doc_relevant = self._filter_relevant_results(per_doc_search, mode="qa")
+
+        grouped: dict[str, list] = {}
+        for item in [*per_doc_relevant, *relevant_initial]:
+            if item.document_id in target_doc_ids:
+                grouped.setdefault(item.document_id, []).append(item)
+
+        # Respect anti-hallucination: only keep documents that passed MIN_SIMILARITY_SCORE.
+        active_docs = [doc_id for doc_id in target_doc_ids if grouped.get(doc_id)]
+        if len(active_docs) < 2:
+            return None
+
+        per_doc_quota = max(3, min(5, MAX_COMPARATIVE_CONTEXT_CHUNKS // len(active_docs)))
+        is_sheet_overview = self._is_sheet_overview_request(question)
+        doc_context_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
+
+        per_doc_candidates: dict[str, list] = {}
+        for doc_id in active_docs:
+            deduped: list = []
+            seen_pos: set[int] = set()
+            for hit in sorted(grouped[doc_id], key=_rank_priority, reverse=True):
+                if hit.chunk_index not in seen_pos:
+                    seen_pos.add(hit.chunk_index)
+                    deduped.append(hit)
+
+            # Complement with substantive key-fact / overview chunks (e.g. Datos Clave) when building technical sheets
+            # or when semantic hits alone don't fill the per-document quota.
+            substantive_count = sum(1 for item in deduped if not _is_low_substance_chunk(item))
+            if callable(doc_context_fetcher) and (is_sheet_overview or substantive_count < per_doc_quota):
+                raw_overview = doc_context_fetcher(document_ids=[doc_id], limit_per_document=20)
+                overview_candidates = [
+                    item
+                    for item in raw_overview
+                    if item.chunk_index not in seen_pos and not _is_low_substance_chunk(item)
+                ]
+                overview_candidates.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
+                base_score = max(_cosine_of(hit) for hit in deduped)
+                needed_overview = max(2 if is_sheet_overview else 0, per_doc_quota - substantive_count)
+                for extra in overview_candidates[:needed_overview]:
+                    seen_pos.add(extra.chunk_index)
+                    deduped.append(
+                        replace(
+                            extra,
+                            score=round(max(self._min_similarity_score, base_score - 0.02), 4),
+                            metadata={**(extra.metadata or {}), "retrieval_channel": "overview"},
+                        )
+                    )
+
+            # Always prefer substantive chunks ahead of empty slide dividers / TOCs.
+            substantive = [item for item in deduped if not _is_low_substance_chunk(item)]
+            fallback = [item for item in deduped if _is_low_substance_chunk(item)]
+            per_doc_candidates[doc_id] = [*substantive, *fallback][:per_doc_quota]
+
+        # Rank active documents by their strongest substantive hit.
+        ordered_docs = sorted(
+            active_docs,
+            key=lambda doc_id: max(_rank_priority(item) for item in per_doc_candidates[doc_id]),
+            reverse=True,
+        )
+
+        # Interleave round-robin within conservative Groq budget (<=14 chunks / <=15,000 chars) without duplicates.
+        max_chunks = min(MAX_COMPARATIVE_CONTEXT_CHUNKS, MAX_CONTEXT_CHUNKS)
+        final_items: list = []
+        seen_chunk_ids: set[str] = set()
+        seen_positions: set[tuple[str, int]] = set()
+        total_chars = 0
+        cursor = {doc_id: 0 for doc_id in ordered_docs}
+
+        while len(final_items) < max_chunks:
+            progressed = False
+            for doc_id in ordered_docs:
+                candidates = per_doc_candidates[doc_id]
+                while cursor[doc_id] < len(candidates):
+                    item = candidates[cursor[doc_id]]
+                    cursor[doc_id] += 1
+                    pos = (item.document_id, item.chunk_index)
+                    if item.chunk_id in seen_chunk_ids or pos in seen_positions:
+                        continue
+                    chunk_len = min(len(item.content or ""), MAX_CONTEXT_CHUNK_LENGTH)
+                    if final_items and (len(final_items) >= max_chunks or total_chars + chunk_len > MAX_COMPARATIVE_CONTEXT_CHARS):
+                        continue
+                    seen_chunk_ids.add(item.chunk_id)
+                    seen_positions.add(pos)
+                    final_items.append(item)
+                    total_chars += chunk_len
+                    progressed = True
+                    break
+                if len(final_items) >= max_chunks:
+                    break
+            if not progressed:
+                break
+
+        doc_rank = {doc_id: idx for idx, doc_id in enumerate(ordered_docs)}
+        final_items.sort(key=lambda item: (doc_rank.get(item.document_id, 999), item.chunk_index))
+        return final_items
 
     def _expand_neighbor_chunks(self, seeds: list) -> list:
         """Expands contiguous chunks (same section or child subsections) within Groq token budget without duplicates."""
@@ -320,7 +635,7 @@ class AskDocumentChat:
         for rank, seed in enumerate(expansion_seeds):
             if len(final_items) >= max_chunks or total_chars >= MAX_EXPANDED_CONTEXT_CHARS:
                 break
-            max_forward = 3 if rank == 0 else 2
+            max_forward = 4 if rank == 0 else 2
             candidate_indices = [
                 idx
                 for idx in [seed.chunk_index - 1, *(seed.chunk_index + step for step in range(1, max_forward + 1))]
@@ -355,11 +670,11 @@ class AskDocumentChat:
                 )
                 try_add(enriched_prev)
 
-            # Contiguous forward chunks (+1, +2, and +3 for top seed while staying in module/child subsections).
+            # Contiguous forward chunks (+1..+4 for top seed while staying in module/child subsections).
             for step in range(1, max_forward + 1):
                 nxt = by_index.get(seed.chunk_index + step)
                 if nxt is None:
-                    # Already present as a seed? Keep walking past it so +2 can still attach!
+                    # Already present as a seed? Keep walking past it so subsequent module chunks still attach!
                     if (seed.document_id, seed.chunk_index + step) in seen_positions:
                         continue
                     break
@@ -425,6 +740,13 @@ class AskDocumentChat:
         results = self._get_context(question, document_ids=document_ids, mode=mode)
         results = self._filter_relevant_results(results, mode=mode)
         if mode != "summary" and results:
+            if self._is_comparative_or_sheet_request(question):
+                comparative = self._prepare_comparative_context(question, document_ids=document_ids, relevant_initial=results)
+                if comparative:
+                    return [
+                        replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
+                        for result in comparative[:MAX_CONTEXT_CHUNKS]
+                    ]
             seeds = self._balance_results_by_document(results, document_ids=document_ids, question=question)
             results = self._expand_neighbor_chunks(seeds)
         return [
@@ -540,9 +862,16 @@ class AskDocumentChat:
         return self._search_similar_chunks.execute(question, document_ids=document_ids)
 
     def _is_summary_request(self, question: str) -> bool:
-        normalized = unicodedata.normalize("NFKD", question.lower()).encode("ascii", "ignore").decode("ascii")
+        normalized = _normalize_ascii(question)
         return any(keyword in normalized for keyword in SUMMARY_KEYWORDS)
 
     def _is_comparison_request(self, question: str) -> bool:
-        normalized = unicodedata.normalize("NFKD", question.lower()).encode("ascii", "ignore").decode("ascii")
+        normalized = _normalize_ascii(question)
         return any(keyword in normalized for keyword in COMPARE_KEYWORDS)
+
+    def _is_sheet_overview_request(self, question: str) -> bool:
+        normalized = _normalize_ascii(question)
+        return any(keyword in normalized for keyword in SHEET_OVERVIEW_KEYWORDS)
+
+    def _is_comparative_or_sheet_request(self, question: str) -> bool:
+        return self._is_comparison_request(question) or self._is_sheet_overview_request(question)
