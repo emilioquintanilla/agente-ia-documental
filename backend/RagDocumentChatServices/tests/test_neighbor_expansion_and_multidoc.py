@@ -348,3 +348,94 @@ def test_comparative_mode_with_more_than_four_documents_filters_top_relevant_by_
     docs_returned = {s.document_id for s in answer.sources}
     assert docs_returned == {"doc-1", "doc-2"}
     assert len(docs_returned) <= MAX_COMPARATIVE_DOCS
+
+
+def test_catalog_query_lists_all_authorized_docs_separately_and_respects_pinned_document_ids():
+    class _CatalogLLM:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def answer_with_context(self, question, context, history=None, mode="qa", catalog_documents=None) -> str:
+            self.calls.append(
+                {
+                    "mode": mode,
+                    "context": list(context),
+                    "catalog_documents": list(catalog_documents or []),
+                }
+            )
+            return "Catálogo verificado [Fuente 1]."
+
+    class _CatalogRepo(_FakeVectorRepo):
+        def __init__(self, all_chunks, authorized_docs):
+            super().__init__(all_chunks, all_chunks)
+            self._authorized_docs = authorized_docs
+
+        def list_authorized_documents(self, limit=50):
+            return self._authorized_docs[:limit]
+
+    authorized_docs = [
+        ("doc-ia", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+        ("doc-fin", "Finanzas-y-Dirección-Financiera.md"),
+    ]
+    all_chunks = [
+        _chunk("doc-ia", 15, "Datos Clave: Modalidad ONLINE. Duración: 9 meses. Inteligencia artificial financiera.", 0.9, "Datos Clave", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+        _chunk("doc-fin", 1, "Datos Clave: Máster en Finanzas y Dirección Financiera. Duración: 12 meses. Finanzas corporativas.", 0.9, "Datos Clave", "Finanzas-y-Dirección-Financiera.md"),
+    ]
+    repo = _CatalogRepo(all_chunks, authorized_docs)
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _CatalogLLM()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    # 1. Global scope ("Todos los documentos"): both documents appear in separate catalog_documents!
+    global_answer = chat.execute("¿De qué máster o maestrías tienes información?", document_ids=[])
+    assert global_answer.provider_status == "ok"
+    assert llm.calls[-1]["mode"] == "catalog"
+    assert llm.calls[-1]["catalog_documents"] == [
+        "Máster-en-IA-Financiera-y-Análisis-de-Datos.md",
+        "Finanzas-y-Dirección-Financiera.md",
+    ]
+    assert {src.document_id for src in global_answer.sources} == {"doc-ia", "doc-fin"}
+
+    # 2. Pinned scope (chips): catalog MUST be restricted strictly to selected document_ids!
+    pinned_answer = chat.execute("¿Qué documentos tienes cargados?", document_ids=["doc-fin"])
+    assert pinned_answer.provider_status == "ok"
+    assert llm.calls[-1]["mode"] == "catalog"
+    assert llm.calls[-1]["catalog_documents"] == ["Finanzas-y-Dirección-Financiera.md"]
+    assert {src.document_id for src in pinned_answer.sources} == {"doc-fin"}
+
+
+def test_catalog_query_scales_cleanly_to_twenty_plus_documents():
+    class _CatalogLLM:
+        def __init__(self) -> None:
+            self.last_catalog: list[str] = []
+            self.last_mode: str = ""
+
+        def answer_with_context(self, question, context, history=None, mode="qa", catalog_documents=None) -> str:
+            self.last_mode = mode
+            self.last_catalog = list(catalog_documents or [])
+            return "Inventario completo."
+
+    class _ManyDocsRepo(_FakeVectorRepo):
+        def __init__(self, all_chunks, authorized_docs):
+            super().__init__(all_chunks[:3], all_chunks)
+            self._authorized_docs = authorized_docs
+
+        def list_authorized_documents(self, limit=50):
+            return self._authorized_docs[:limit]
+
+    authorized_docs = [(f"doc-{i:02d}", f"Manual-{i:02d}.pdf") for i in range(1, 23)]
+    all_chunks = [
+        _chunk(f"doc-{i:02d}", 0, f"Resumen operativo del Manual {i:02d} con lineamientos vigentes y procedimientos clave.", 0.72, "Resumen", f"Manual-{i:02d}.pdf")
+        for i in range(1, 23)
+    ]
+    repo = _ManyDocsRepo(all_chunks, authorized_docs)
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _CatalogLLM()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    answer = chat.execute("¿Qué manuales hay disponibles?", document_ids=[])
+    assert answer.provider_status == "ok"
+    assert llm.last_mode == "catalog"
+    assert len(llm.last_catalog) == 22
+    # Context chunks stay compact and verifiable (not 22 full chunks).
+    assert len(answer.sources) <= 12
