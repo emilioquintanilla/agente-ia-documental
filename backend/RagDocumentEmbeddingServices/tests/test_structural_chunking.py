@@ -197,3 +197,8 @@ def test_generic_section_inherits_document_label_from_filename():
     assert "[Documento: Máster en IA Financiera y Análisis de Datos | Sección: Datos Clave]" in chunks[0].content
     assert "Septiembre 2026" in chunks[0].content
 
+    # Unstructured single-chunk plain text without headings keeps its exact raw content intact.
+    plain_chunks = creator.execute("doc-plain", "Synthetic original", metadata={"filename": "fixture.txt"})
+    assert len(plain_chunks) == 1
+    assert plain_chunks[0].content == "Synthetic original"
+

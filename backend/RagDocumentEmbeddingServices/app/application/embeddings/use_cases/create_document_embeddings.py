@@ -216,8 +216,14 @@ def _context_prefix(section: str | None, document_label: str | None) -> str:
     return ""
 
 
-def _apply_section_context(content: str, section: str | None, document_label: str | None = None) -> str:
-    if document_label:
+def _apply_section_context(
+    content: str,
+    section: str | None,
+    document_label: str | None = None,
+    *,
+    include_doc_without_section: bool = False,
+) -> str:
+    if document_label and (section or include_doc_without_section):
         prefix = _context_prefix(section, document_label)
         return f"{prefix}{content}" if prefix else content
     if not section:
@@ -462,9 +468,15 @@ class CreateDocumentEmbeddings:
         flush()
 
         merged_segments = self._merge_micro_segments(raw_segments, document_label=document_label)
+        multi_chunk = len(merged_segments) > 1
         return [
             _TextSegment(
-                content=_apply_section_context(seg.body, seg.section, document_label=document_label),
+                content=_apply_section_context(
+                    seg.body,
+                    seg.section,
+                    document_label=document_label,
+                    include_doc_without_section=multi_chunk,
+                ),
                 page=seg.page,
                 section=seg.section,
             )
