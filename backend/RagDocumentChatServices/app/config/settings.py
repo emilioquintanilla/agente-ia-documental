@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     secrets_previous_keys: str = ""
     provider_config_cache_ttl_seconds: int = 45
 
-    chat_completion_max_tokens: int = 2000
+    chat_completion_max_tokens: int = 3000
     chat_completion_temperature: float = 0.3
     chat_completion_timeout_seconds: int = 60
 

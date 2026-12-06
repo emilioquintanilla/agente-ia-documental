@@ -70,6 +70,7 @@ export function Message({
             <SafeMarkdown
               content={message.content}
               sourceCount={sourceCount}
+              sources={sources}
               onCitationClick={(index) => setActiveSourceIndex(index)}
             />
           ) : (

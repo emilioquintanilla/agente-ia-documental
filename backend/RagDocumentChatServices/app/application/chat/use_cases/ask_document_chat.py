@@ -48,10 +48,37 @@ MAX_EXPANDED_CONTEXT_CHARS = 14_400
 MAX_COMPARATIVE_CONTEXT_CHUNKS = 14
 MAX_COMPARATIVE_CONTEXT_CHARS = 15_000
 MAX_COMPARATIVE_DOCS = 4
+MAX_CATALOG_DOCUMENTS = 50
+CATALOG_OVERVIEW_DOC_LIMIT = 6
 MAX_NEIGHBOR_SEEDS = 3
 GLOBAL_DIVERSITY_SCORE_GAP = 0.15
 LOW_SUBSTANCE_BODY_MIN_CHARS = 110
 LOW_SUBSTANCE_RANK_PENALTY = 0.25
+
+CATALOG_KEYWORDS = (
+    "que documentos",
+    "que manuales",
+    "que archivos",
+    "que programas",
+    "que master",
+    "que maestria",
+    "de que master",
+    "de que maestria",
+    "de que programas",
+    "de que documentos",
+    "tienes informacion",
+    "documentos cargados",
+    "documentos disponibles",
+    "archivos cargados",
+    "archivos disponibles",
+    "manuales cargados",
+    "manuales disponibles",
+    "lista de documentos",
+    "catalogo de documentos",
+    "inventario documental",
+    "que tienes cargado",
+    "que hay cargado",
+)
 
 COMPARE_KEYWORDS = (
     "compara",
@@ -736,23 +763,166 @@ class AskDocumentChat:
             rrf_score=rrf_score,
         )
 
-    def _prepare_context(self, question: str, document_ids: list[str] | None, mode: str) -> list:
-        results = self._get_context(question, document_ids=document_ids, mode=mode)
-        results = self._filter_relevant_results(results, mode=mode)
-        if mode != "summary" and results:
-            if self._is_comparative_or_sheet_request(question):
-                comparative = self._prepare_comparative_context(question, document_ids=document_ids, relevant_initial=results)
-                if comparative:
-                    return [
-                        replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
-                        for result in comparative[:MAX_CONTEXT_CHUNKS]
-                    ]
-            seeds = self._balance_results_by_document(results, document_ids=document_ids, question=question)
-            results = self._expand_neighbor_chunks(seeds)
-        return [
+    def _resolve_catalog_documents(self, document_ids: list[str] | None) -> list[tuple[str, str]]:
+        lister = getattr(self._search_similar_chunks, "list_authorized_documents", None)
+        if not callable(lister):
+            return []
+        authorized = lister(limit=MAX_CATALOG_DOCUMENTS)
+        unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        if unique_selected:
+            selected_set = set(unique_selected)
+            by_id = {doc_id: fname for doc_id, fname in authorized if doc_id in selected_set}
+            return [(doc_id, by_id[doc_id]) for doc_id in unique_selected if doc_id in by_id]
+        return authorized
+
+    def _prepare_catalog_context(
+        self,
+        question: str,
+        document_ids: list[str] | None,
+    ) -> tuple[list, list[str]]:
+        catalog_docs = self._resolve_catalog_documents(document_ids)
+        if not catalog_docs:
+            return [], []
+
+        catalog_names = [fname.strip() if fname and fname.strip() else doc_id for doc_id, fname in catalog_docs]
+        doc_context_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
+
+        results: list = []
+        seen_chunk_ids: set[str] = set()
+        total_chars = 0
+        max_chunks = min(MAX_EXPANDED_CONTEXT_CHUNKS, MAX_CONTEXT_CHUNKS)
+
+        def try_add(item) -> bool:
+            nonlocal total_chars
+            if item.chunk_id in seen_chunk_ids:
+                return False
+            chunk_len = min(len(item.content or ""), MAX_CONTEXT_CHUNK_LENGTH)
+            if results and (len(results) >= max_chunks or total_chars + chunk_len > MAX_EXPANDED_CONTEXT_CHARS):
+                return False
+            seen_chunk_ids.add(item.chunk_id)
+            results.append(item)
+            total_chars += chunk_len
+            return True
+
+        if len(catalog_docs) <= CATALOG_OVERVIEW_DOC_LIMIT and callable(doc_context_fetcher):
+            per_doc_take = 2 if len(catalog_docs) <= 4 else 1
+            for doc_id, _ in catalog_docs:
+                raw_chunks = doc_context_fetcher(document_ids=[doc_id], limit_per_document=10)
+                substantive = [item for item in raw_chunks if not _is_low_substance_chunk(item)]
+                substantive.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
+                pool = substantive if substantive else raw_chunks
+                for picked in pool[:per_doc_take]:
+                    try_add(picked)
+        else:
+            # Scalable path for large libraries (>6 docs): full inventory in <document_catalog> plus top relevant hits.
+            hits = self._filter_relevant_results(
+                self._get_context(question, document_ids=document_ids, mode="qa"),
+                mode="qa",
+            )
+            for hit in sorted(hits, key=_rank_priority, reverse=True)[:6]:
+                try_add(hit)
+            if not results and callable(doc_context_fetcher):
+                for doc_id, _ in catalog_docs[:CATALOG_OVERVIEW_DOC_LIMIT]:
+                    raw_chunks = doc_context_fetcher(document_ids=[doc_id], limit_per_document=6)
+                    substantive = [item for item in raw_chunks if not _is_low_substance_chunk(item)]
+                    pool = substantive if substantive else raw_chunks
+                    if pool:
+                        try_add(pool[0])
+
+        trimmed = [
             replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
             for result in results[:MAX_CONTEXT_CHUNKS]
         ]
+        return trimmed, catalog_names
+
+    def _prepare_context_and_mode(
+        self,
+        question: str,
+        document_ids: list[str] | None,
+    ) -> tuple[list, str, list[str] | None]:
+        if self._is_summary_request(question) and document_ids:
+            results = self._get_context(question, document_ids=document_ids, mode="summary")
+            trimmed = [
+                replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
+                for result in results[:MAX_CONTEXT_CHUNKS]
+            ]
+            return trimmed, "summary", None
+
+        if self._is_catalog_request(question):
+            catalog_results, catalog_names = self._prepare_catalog_context(question, document_ids=document_ids)
+            if catalog_names:
+                return catalog_results, "catalog", catalog_names
+
+        results = self._get_context(question, document_ids=document_ids, mode="qa")
+        results = self._filter_relevant_results(results, mode="qa")
+        if results:
+            if self._is_comparative_or_sheet_request(question):
+                comparative = self._prepare_comparative_context(
+                    question,
+                    document_ids=document_ids,
+                    relevant_initial=results,
+                )
+                if comparative:
+                    trimmed = [
+                        replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
+                        for result in comparative[:MAX_CONTEXT_CHUNKS]
+                    ]
+                    return trimmed, "comparative", None
+            seeds = self._balance_results_by_document(results, document_ids=document_ids, question=question)
+            results = self._expand_neighbor_chunks(seeds)
+        trimmed = [
+            replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
+            for result in results[:MAX_CONTEXT_CHUNKS]
+        ]
+        return trimmed, "qa", None
+
+    def _invoke_llm(
+        self,
+        question: str,
+        results: list,
+        history: list,
+        mode: str,
+        catalog_documents: list[str] | None,
+    ) -> str:
+        if catalog_documents:
+            try:
+                return self._llm_provider.answer_with_context(
+                    question,
+                    results,
+                    history=history,
+                    mode=mode,
+                    catalog_documents=catalog_documents,
+                )
+            except TypeError:
+                pass
+        return self._llm_provider.answer_with_context(
+            question,
+            results,
+            history=history,
+            mode=mode,
+        )
+
+    def _stream_llm(
+        self,
+        stream_fn,
+        question: str,
+        results: list,
+        history: list,
+        mode: str,
+        catalog_documents: list[str] | None,
+    ) -> Iterator[str]:
+        if catalog_documents:
+            try:
+                return stream_fn(
+                    question,
+                    results,
+                    history=history,
+                    mode=mode,
+                    catalog_documents=catalog_documents,
+                )
+            except TypeError:
+                pass
+        return stream_fn(question, results, history=history, mode=mode)
 
     def execute(
         self,
@@ -765,19 +935,19 @@ class AskDocumentChat:
             history = self._chat_history_repository.get_user_history(session_id, limit=MAX_HISTORY_MESSAGES)
 
         try:
-            mode = "summary" if self._is_summary_request(question) and document_ids else "qa"
-            results = self._prepare_context(question, document_ids=document_ids, mode=mode)
-            if not results:
+            results, mode, catalog_documents = self._prepare_context_and_mode(question, document_ids=document_ids)
+            if not results and not catalog_documents:
                 answer = INSUFFICIENT_EVIDENCE_ANSWER
                 if session_id and self._chat_history_repository:
                     self._chat_history_repository.save_turn(session_id, question, answer, [])
                 return ChatAnswer(answer=answer, sources=[], provider_status="insufficient_evidence")
 
-            answer = self._llm_provider.answer_with_context(
+            answer = self._invoke_llm(
                 question,
                 results,
                 history=history,
                 mode=mode,
+                catalog_documents=catalog_documents,
             )
         except ExternalServiceError as exc:
             return ChatAnswer(
@@ -805,15 +975,14 @@ class AskDocumentChat:
             history = self._chat_history_repository.get_user_history(session_id, limit=MAX_HISTORY_MESSAGES)
 
         try:
-            mode = "summary" if self._is_summary_request(question) and document_ids else "qa"
-            results = self._prepare_context(question, document_ids=document_ids, mode=mode)
+            results, mode, catalog_documents = self._prepare_context_and_mode(question, document_ids=document_ids)
         except ExternalServiceError as exc:
             yield ("meta", {"provider_status": exc.provider_status, "sources": []})
             yield ("delta", ASSISTANT_ERROR_ANSWER)
             yield ("done", ASSISTANT_ERROR_ANSWER)
             return
 
-        if not results:
+        if not results and not catalog_documents:
             yield ("meta", {"provider_status": "insufficient_evidence", "sources": []})
             yield ("delta", INSUFFICIENT_EVIDENCE_ANSWER)
             if session_id and self._chat_history_repository:
@@ -828,12 +997,25 @@ class AskDocumentChat:
         stream_fn = getattr(self._llm_provider, "stream_answer_with_context", None)
         try:
             if callable(stream_fn):
-                for delta in stream_fn(question, results, history=history, mode=mode):
+                for delta in self._stream_llm(
+                    stream_fn,
+                    question,
+                    results,
+                    history=history,
+                    mode=mode,
+                    catalog_documents=catalog_documents,
+                ):
                     if delta:
                         chunks_emitted.append(delta)
                         yield ("delta", delta)
             else:
-                full = self._llm_provider.answer_with_context(question, results, history=history, mode=mode)
+                full = self._invoke_llm(
+                    question,
+                    results,
+                    history=history,
+                    mode=mode,
+                    catalog_documents=catalog_documents,
+                )
                 chunks_emitted.append(full)
                 yield ("delta", full)
         except ExternalServiceError:
@@ -864,6 +1046,10 @@ class AskDocumentChat:
     def _is_summary_request(self, question: str) -> bool:
         normalized = _normalize_ascii(question)
         return any(keyword in normalized for keyword in SUMMARY_KEYWORDS)
+
+    def _is_catalog_request(self, question: str) -> bool:
+        normalized = _normalize_ascii(question)
+        return any(keyword in normalized for keyword in CATALOG_KEYWORDS)
 
     def _is_comparison_request(self, question: str) -> bool:
         normalized = _normalize_ascii(question)
