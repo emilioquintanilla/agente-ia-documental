@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from math import isfinite
+from pathlib import Path
 import re
 
 from app.application.embeddings.ports.embedding_provider import EmbeddingProvider
@@ -16,12 +17,18 @@ MODULE_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 SUBSECTION_NUMBERED_RE = re.compile(r"^(\d+(?:\.\d+){1,3})\.?\s+([A-ZÁÉÍÓÚÑÜ].+)$")
+NUMBERED_SUBTOPIC_RE = re.compile(r"^\d+(?:\.\d+)*[.)]\s+")
 MULTI_LEVEL_PREFIX_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*\.?\s+")
 ALPHA_WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÑÜáéíóúñü]+")
 SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+")
+KNOWN_DOC_EXTENSIONS = {".md", ".markdown", ".pdf", ".docx", ".doc", ".txt", ".csv", ".pptx", ".xlsx", ".html", ".htm"}
 
 MAX_SECTION_PATH_LENGTH = 160
+MAX_DOC_LABEL_LENGTH = 80
+MICRO_CHUNK_MERGE_THRESHOLD = 420
 SECTION_PREFIX_TEMPLATE = "[Sección: {section}]\n"
+DOC_AND_SECTION_PREFIX_TEMPLATE = "[Documento: {doc} | Sección: {section}]\n"
+DOC_ONLY_PREFIX_TEMPLATE = "[Documento: {doc}]\n"
 _MINOR_HEADING_KEYWORDS = {"tema", "sección", "seccion"}
 
 
@@ -33,12 +40,21 @@ class _TextSegment:
 
 
 @dataclass(frozen=True)
+class _RawSegment:
+    body: str
+    page: int | None
+    section: str | None
+    module_root: str | None = None
+
+
+@dataclass(frozen=True)
 class _StructuredBlock:
     text: str
     page: int | None
     section: str | None
     is_heading: bool
     heading_level: int | None = None
+    module_root: str | None = None
 
 
 def _clean_heading_title(raw: str) -> str:
@@ -50,8 +66,30 @@ def _clean_heading_title(raw: str) -> str:
     return cleaned
 
 
-def _detect_heading(line: str) -> tuple[int, str] | None:
-    """Detects Markdown, module, ALL-CAPS (including numeric prefixes), bold, and multi-level numbered headings."""
+def _is_all_caps_major(candidate: str) -> bool:
+    """True for standalone ALL-CAPS module titles (with optional numeric prefix) without matching short acronyms."""
+    if len(candidate) > 120 or MULTI_LEVEL_PREFIX_RE.match(candidate):
+        return False
+    letters = [ch for ch in candidate if ch.isalpha()]
+    alpha_words = ALPHA_WORD_RE.findall(candidate)
+    if len(letters) < 10 or len(alpha_words) < 2:
+        return False
+    uppercase_ratio = sum(1 for ch in letters if ch.isupper()) / len(letters)
+    return uppercase_ratio >= 0.85
+
+
+def _is_explicit_major_module(candidate: str) -> bool:
+    match = MODULE_HEADING_RE.match(candidate)
+    if not match or len(candidate) > 130:
+        return False
+    return match.group(1).lower() not in _MINOR_HEADING_KEYWORDS
+
+
+def _detect_heading(line: str) -> tuple[int, str, bool] | None:
+    """Detects Markdown, module, ALL-CAPS (including numeric prefixes), bold, and multi-level numbered headings.
+
+    Returns (level, title, is_major_module) or None.
+    """
     stripped = line.strip()
     if not stripped:
         return None
@@ -60,7 +98,9 @@ def _detect_heading(line: str) -> tuple[int, str] | None:
     if md_match:
         title = _clean_heading_title(md_match.group(2))
         if title:
-            return len(md_match.group(1)), title
+            raw_level = len(md_match.group(1))
+            is_major = raw_level <= 2 and (_is_explicit_major_module(title) or _is_all_caps_major(title))
+            return raw_level, title, is_major
         return None
 
     # Exclude tables, list items, blockquotes, URLs, fences, and very long lines.
@@ -84,8 +124,9 @@ def _detect_heading(line: str) -> tuple[int, str] | None:
     module_match = MODULE_HEADING_RE.match(candidate)
     if module_match and len(candidate) <= 130:
         keyword = module_match.group(1).lower()
-        level = 3 if keyword in _MINOR_HEADING_KEYWORDS else 2
-        return level, candidate
+        is_major = keyword not in _MINOR_HEADING_KEYWORDS
+        level = 2 if is_major else 3
+        return level, candidate, is_major
 
     # 2. ALL-CAPS standalone headings (e.g. "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA").
     # Guard against short acronyms like OCDE, PYMES, EBITDA, KPI by requiring >= 10 letters and >= 2 words.
@@ -94,13 +135,13 @@ def _detect_heading(line: str) -> tuple[int, str] | None:
     if len(candidate) <= 120 and len(letters) >= 10 and len(alpha_words) >= 2:
         uppercase_ratio = sum(1 for ch in letters if ch.isupper()) / len(letters)
         if uppercase_ratio >= 0.85:
-            level = 3 if MULTI_LEVEL_PREFIX_RE.match(candidate) else 2
-            return level, candidate
+            is_sub = bool(MULTI_LEVEL_PREFIX_RE.match(candidate))
+            return (3 if is_sub else 2), candidate, (not is_sub)
 
     # 3. Bold standalone lines (e.g. "**1. Financiación bancaria**", "**Requisitos generales**").
     if is_bold_line and len(letters) >= 6 and len(candidate) <= 110 and not candidate.endswith(":"):
         level = 4 if MULTI_LEVEL_PREFIX_RE.match(candidate) else 3
-        return level, candidate
+        return level, candidate, False
 
     # 4. Multi-level numbered subsection headings (e.g. "5.1 Financiación bancaria", "2.3.1 Liquidez").
     sub_match = SUBSECTION_NUMBERED_RE.match(candidate)
@@ -108,15 +149,31 @@ def _detect_heading(line: str) -> tuple[int, str] | None:
         prefix = sub_match.group(1)
         depth = prefix.count(".")
         level = min(6, 2 + depth)
-        return level, candidate
+        return level, candidate, False
 
     return None
 
 
-def _format_section_path(stack: list[tuple[int, str]]) -> str | None:
+def _format_document_label(metadata: dict | None) -> str | None:
+    if not isinstance(metadata, dict):
+        return None
+    raw_name = metadata.get("filename")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return None
+    base = Path(raw_name.strip()).name
+    suffix = Path(base).suffix.lower()
+    stem = base[: -len(suffix)] if suffix in KNOWN_DOC_EXTENSIONS else base
+    cleaned = re.sub(r"[-_]+", " ", stem)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return None
+    return cleaned[:MAX_DOC_LABEL_LENGTH].rstrip()
+
+
+def _format_section_path(stack: list[tuple[int, str, bool]]) -> str | None:
     if not stack:
         return None
-    titles = [title for _, title in stack if title]
+    titles = [title for _, title, _ in stack if title]
     if not titles:
         return None
     full = " > ".join(titles)
@@ -141,7 +198,28 @@ def _format_section_path(stack: list[tuple[int, str]]) -> str | None:
     return " > ".join(kept)
 
 
-def _apply_section_context(content: str, section: str | None) -> str:
+def _current_module_root(stack: list[tuple[int, str, bool]]) -> str | None:
+    """Returns the section path up to the active major module (if any) for grouping subtopics."""
+    for idx in range(len(stack) - 1, -1, -1):
+        if stack[idx][2]:
+            return _format_section_path(stack[: idx + 1])
+    return None
+
+
+def _context_prefix(section: str | None, document_label: str | None) -> str:
+    if document_label and section:
+        return DOC_AND_SECTION_PREFIX_TEMPLATE.format(doc=document_label, section=section)
+    if document_label:
+        return DOC_ONLY_PREFIX_TEMPLATE.format(doc=document_label)
+    if section:
+        return SECTION_PREFIX_TEMPLATE.format(section=section)
+    return ""
+
+
+def _apply_section_context(content: str, section: str | None, document_label: str | None = None) -> str:
+    if document_label:
+        prefix = _context_prefix(section, document_label)
+        return f"{prefix}{content}" if prefix else content
     if not section:
         return content
     first_line = content.split("\n", 1)[0].strip()
@@ -168,8 +246,9 @@ class CreateDocumentEmbeddings:
 
     def execute(self, document_id: str, text: str, metadata: dict | None = None) -> list[DocumentChunk]:
         base_metadata = dict(metadata) if metadata else None
+        document_label = _format_document_label(base_metadata)
         chunks: list[DocumentChunk] = []
-        for index, segment in enumerate(self._split_structured(text)):
+        for index, segment in enumerate(self._split_structured(text, document_label=document_label)):
             chunk_metadata: dict | None = dict(base_metadata) if base_metadata is not None else None
             if segment.page is not None or segment.section is not None:
                 chunk_metadata = dict(chunk_metadata or {})
@@ -206,13 +285,58 @@ class CreateDocumentEmbeddings:
     def _split_text(self, text: str) -> list[str]:
         return [segment.content for segment in self._split_structured(text)]
 
-    def _effective_body_limit(self, section: str | None) -> int:
-        if not section:
+    def _effective_body_limit(self, section: str | None, document_label: str | None = None) -> int:
+        prefix = _context_prefix(section, document_label)
+        if not prefix:
             return self._chunk_size
-        overhead = len(SECTION_PREFIX_TEMPLATE.format(section=section))
-        return max(120, self._chunk_size - overhead)
+        return max(120, self._chunk_size - len(prefix))
 
-    def _split_structured(self, text: str) -> list[_TextSegment]:
+    def _merge_micro_segments(
+        self,
+        raw_segments: list[_RawSegment],
+        *,
+        document_label: str | None,
+    ) -> list[_RawSegment]:
+        """Merges consecutive short segments belonging to the same module or exact section within MAX_CHUNK_SIZE."""
+        if len(raw_segments) <= 1:
+            return raw_segments
+
+        merged: list[_RawSegment] = []
+        for seg in raw_segments:
+            if not merged:
+                merged.append(seg)
+                continue
+
+            prev = merged[-1]
+            same_page = prev.page == seg.page
+            same_exact_section = prev.section is not None and prev.section == seg.section
+            same_module_family = (
+                prev.module_root is not None
+                and seg.module_root is not None
+                and prev.module_root == seg.module_root
+            )
+            short_enough_to_merge = (
+                len(prev.body) < MICRO_CHUNK_MERGE_THRESHOLD
+                or len(seg.body) < MICRO_CHUNK_MERGE_THRESHOLD
+            )
+
+            if same_page and (same_exact_section or (same_module_family and short_enough_to_merge)):
+                target_section = prev.section if same_exact_section else prev.module_root
+                body_limit = self._effective_body_limit(target_section, document_label)
+                candidate_body = f"{prev.body}\n\n{seg.body}".strip()
+                if len(candidate_body) <= body_limit:
+                    merged[-1] = _RawSegment(
+                        body=candidate_body,
+                        page=prev.page,
+                        section=target_section,
+                        module_root=prev.module_root,
+                    )
+                    continue
+
+            merged.append(seg)
+        return merged
+
+    def _split_structured(self, text: str, document_label: str | None = None) -> list[_TextSegment]:
         cleaned = text.strip()
         if not cleaned:
             raise ExtractionError("Document contains no extractable text.")
@@ -221,28 +345,36 @@ class CreateDocumentEmbeddings:
         if not blocks:
             raise ExtractionError("Document contains no extractable text.")
 
-        segments: list[_TextSegment] = []
+        raw_segments: list[_RawSegment] = []
         current_parts: list[str] = []
         current_len = 0
         current_page: int | None = None
         current_section: str | None = None
+        current_module_root: str | None = None
         current_has_body = False
         current_heading_level: int | None = None
 
         def flush() -> None:
-            nonlocal current_parts, current_len, current_has_body, current_heading_level
+            nonlocal current_parts, current_len, current_has_body, current_heading_level, current_module_root
             if not current_parts:
                 return
             joined = "\n\n".join(current_parts).strip()
             if joined:
-                contextual = _apply_section_context(joined, current_section)
-                segments.append(_TextSegment(content=contextual, page=current_page, section=current_section))
-                if len(segments) > MAX_DOCUMENT_CHUNKS:
+                raw_segments.append(
+                    _RawSegment(
+                        body=joined,
+                        page=current_page,
+                        section=current_section,
+                        module_root=current_module_root,
+                    )
+                )
+                if len(raw_segments) > MAX_DOCUMENT_CHUNKS:
                     raise ExtractionError("Document exceeds the indexing chunk limit.")
             current_parts = []
             current_len = 0
             current_has_body = False
             current_heading_level = None
+            current_module_root = None
 
         for block in blocks:
             block_text = block.text
@@ -273,26 +405,35 @@ class CreateDocumentEmbeddings:
             if not current_parts:
                 current_page = page
                 current_section = section
+                current_module_root = block.module_root
                 current_heading_level = block.heading_level if is_heading else None
             elif is_heading and section:
                 # Child heading immediately following a parent heading with no body in between:
                 # keep them glued together and update the chunk's section to the refined path.
                 current_section = section
+                current_module_root = block.module_root
                 current_heading_level = block.heading_level
 
-            body_limit = self._effective_body_limit(current_section)
+            body_limit = self._effective_body_limit(current_section, document_label)
 
             if len(block_text) > body_limit:
                 if current_parts:
                     flush()
                 current_page = page
                 current_section = section
+                current_module_root = block.module_root
                 current_heading_level = block.heading_level if is_heading else None
-                piece_limit = self._effective_body_limit(section)
+                piece_limit = self._effective_body_limit(section, document_label)
                 for piece in self._split_oversized_block(block_text, max_size=piece_limit):
-                    contextual = _apply_section_context(piece, section)
-                    segments.append(_TextSegment(content=contextual, page=page, section=section))
-                    if len(segments) > MAX_DOCUMENT_CHUNKS:
+                    raw_segments.append(
+                        _RawSegment(
+                            body=piece,
+                            page=page,
+                            section=section,
+                            module_root=block.module_root,
+                        )
+                    )
+                    if len(raw_segments) > MAX_DOCUMENT_CHUNKS:
                         raise ExtractionError("Document exceeds the indexing chunk limit.")
                 continue
 
@@ -302,8 +443,9 @@ class CreateDocumentEmbeddings:
                 flush()
                 current_page = page
                 current_section = section
+                current_module_root = block.module_root
                 current_heading_level = block.heading_level if is_heading else None
-                next_limit = self._effective_body_limit(current_section)
+                next_limit = self._effective_body_limit(current_section, document_label)
                 if prev_tail and len(prev_tail) + 2 + len(block_text) <= next_limit:
                     current_parts = [prev_tail, block_text]
                     current_len = len(prev_tail) + 2 + len(block_text)
@@ -318,14 +460,24 @@ class CreateDocumentEmbeddings:
                     current_has_body = True
 
         flush()
-        return segments
+
+        merged_segments = self._merge_micro_segments(raw_segments, document_label=document_label)
+        return [
+            _TextSegment(
+                content=_apply_section_context(seg.body, seg.section, document_label=document_label),
+                page=seg.page,
+                section=seg.section,
+            )
+            for seg in merged_segments
+        ]
 
     def _extract_blocks(self, text: str) -> list[_StructuredBlock]:
         """Parses `[page N]` markers and hierarchical headings into structured blocks."""
         blocks: list[_StructuredBlock] = []
         active_page: int | None = None
-        heading_stack: list[tuple[int, str]] = []
+        heading_stack: list[tuple[int, str, bool]] = []
         active_section: str | None = None
+        active_module_root: str | None = None
         paragraph_lines: list[str] = []
         in_code_fence = False
 
@@ -341,6 +493,7 @@ class CreateDocumentEmbeddings:
                         page=active_page,
                         section=active_section,
                         is_heading=False,
+                        module_root=active_module_root,
                     )
                 )
             paragraph_lines = []
@@ -370,11 +523,18 @@ class CreateDocumentEmbeddings:
                 detected = _detect_heading(stripped)
                 if detected is not None:
                     flush_paragraph()
-                    level, title = detected
+                    level, title, is_major = detected
+                    # Major module titles (e.g. ALL-CAPS "5 FINANCIACIÓN ALTERNATIVA...") take precedence over
+                    # numbered Markdown "## 1. ..." subtopics so subtopics always nest as children of the module.
+                    has_major_parent_at_l2 = any(lvl == 2 and maj for lvl, _, maj in heading_stack)
+                    if level == 2 and not is_major and has_major_parent_at_l2 and NUMBERED_SUBTOPIC_RE.match(title):
+                        level = 3
+
                     while heading_stack and heading_stack[-1][0] >= level:
                         heading_stack.pop()
-                    heading_stack.append((level, title))
+                    heading_stack.append((level, title, is_major))
                     active_section = _format_section_path(heading_stack)
+                    active_module_root = _current_module_root(heading_stack)
                     blocks.append(
                         _StructuredBlock(
                             text=stripped,
@@ -382,6 +542,7 @@ class CreateDocumentEmbeddings:
                             section=active_section,
                             is_heading=True,
                             heading_level=level,
+                            module_root=active_module_root,
                         )
                     )
                     continue
