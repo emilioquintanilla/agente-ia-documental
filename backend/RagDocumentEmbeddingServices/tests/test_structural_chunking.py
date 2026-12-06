@@ -121,16 +121,16 @@ def test_short_uppercase_acronyms_do_not_trigger_false_headings():
     assert "PYMES" in chunks[0].content
 
 
-def test_numbered_subsections_inherit_parent_module_path():
+def test_numbered_subsections_inherit_parent_module_path_when_split_across_chunks():
     repo = _RecordingRepository()
-    creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=400, chunk_overlap=40, embedding_model="e5")
+    creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=220, chunk_overlap=20, embedding_model="e5")
     text = (
         "MÓDULO 5: FINANCIACIÓN ALTERNATIVA\n\n"
-        "Introducción general al módulo de financiación.\n\n"
+        "Introducción general al módulo de financiación alternativa y mercados de capitales corporativos.\n\n"
         "5.1 Financiación mediante pagarés\n\n"
-        "Requisitos de emisión en mercados alternativos.\n\n"
+        "Requisitos detallados de emisión de pagarés en el Mercado Alternativo de Renta Fija y rating.\n\n"
         "5.2 Gestión de tesorería\n\n"
-        "Políticas de caja mínima y líneas de crédito."
+        "Políticas de caja mínima, previsiones de flujos de efectivo y líneas de crédito revolventes."
     )
     chunks = creator.execute("doc-sub", text)
     sections = [chunk.metadata["section"] for chunk in chunks]
@@ -140,4 +140,65 @@ def test_numbered_subsections_inherit_parent_module_path():
         "MÓDULO 5: FINANCIACIÓN ALTERNATIVA > 5.2 Gestión de tesorería",
     ]
     assert "[Sección: MÓDULO 5: FINANCIACIÓN ALTERNATIVA > 5.2 Gestión de tesorería]" in chunks[2].content
+
+
+def test_all_caps_module_takes_precedence_over_markdown_h2_numbered_subtopics_and_merges_micro_chunks():
+    repo = _RecordingRepository()
+    creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=1200, chunk_overlap=160, embedding_model="e5")
+    text = (
+        "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA\n\n"
+        "Este módulo analiza las fuentes de financiación fuera de la banca tradicional y la liquidez corporativa.\n\n"
+        "## 1. Financiación Obtenida Directamente de los Inversores\n\n"
+        "Emisión directa de bonos corporativos y pagarés en el MARF.\n\n"
+        "## 2. Crowdlending y Fondos de Deuda Privada\n\n"
+        "Alternativas de crédito directo para empresas en crecimiento.\n\n"
+        "## 3. Gestión de Tesorería y Cash Pooling\n\n"
+        "Optimización de saldos bancarios y previsiones de caja.\n\n"
+        "## 4. Control de Riesgos Financieros\n\n"
+        "Coberturas de tipo de interés y riesgo de liquidez.\n\n"
+        "6 CONTROL DE GESTIÓN Y PRESUPUESTOS\n\n"
+        "Seguimiento de desviaciones presupuestarias y cuadros de mando directivos."
+    )
+    chunks = creator.execute("doc-fin", text, metadata={"filename": "Finanzas-y-Dirección-Financiera.md"})
+
+    # Micro-fragments of Module 5 merge cleanly into a cohesive module chunk instead of tiny 200-char shards,
+    # and Module 6 starts a separate chunk without bleeding into Module 5.
+    mod5_chunks = [c for c in chunks if "FINANCIACIÓN ALTERNATIVA" in (c.metadata or {}).get("section", "")]
+    mod6_chunks = [c for c in chunks if "CONTROL DE GESTIÓN" in (c.metadata or {}).get("section", "")]
+    assert len(mod5_chunks) == 1
+    assert len(mod6_chunks) == 1
+    assert "1. Financiación Obtenida Directamente de los Inversores" in mod5_chunks[0].content
+    assert "4. Control de Riesgos Financieros" in mod5_chunks[0].content
+    assert "[Documento: Finanzas y Dirección Financiera | Sección: 5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA]" in mod5_chunks[0].content
+
+    # When chunk_size forces a split between intro and subtopic 1, subtopic 1 MUST still nest under Module 5!
+    tight_creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=260, chunk_overlap=20, embedding_model="e5")
+    tight_chunks = tight_creator.execute("doc-fin-tight", text, metadata={"filename": "Finanzas-y-Dirección-Financiera.md"})
+    sub1 = next(c for c in tight_chunks if "bonos corporativos" in c.content)
+    assert sub1.metadata["section"] == (
+        "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA > 1. Financiación Obtenida Directamente de los Inversores"
+    )
+    assert "[Documento: Finanzas y Dirección Financiera |" in sub1.content
+
+
+def test_generic_section_inherits_document_label_from_filename():
+    repo = _RecordingRepository()
+    creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=1200, chunk_overlap=160, embedding_model="e5")
+    text = (
+        "## Datos Clave\n\n"
+        "Modalidad: ONLINE. Comienzo del Máster: Septiembre 2026. Duración: 9 meses. Acceso al PDDI."
+    )
+    chunks = creator.execute(
+        "doc-ia",
+        text,
+        metadata={"filename": "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"},
+    )
+    assert len(chunks) == 1
+    assert "[Documento: Máster en IA Financiera y Análisis de Datos | Sección: Datos Clave]" in chunks[0].content
+    assert "Septiembre 2026" in chunks[0].content
+
+    # Unstructured single-chunk plain text without headings keeps its exact raw content intact.
+    plain_chunks = creator.execute("doc-plain", "Synthetic original", metadata={"filename": "fixture.txt"})
+    assert len(plain_chunks) == 1
+    assert plain_chunks[0].content == "Synthetic original"
 

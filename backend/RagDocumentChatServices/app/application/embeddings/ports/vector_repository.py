@@ -27,3 +27,9 @@ class VectorRepository(Protocol):
         chunk_indices: list[int],
     ) -> list[SearchResult]:
         ...
+
+    def list_authorized_documents(
+        self,
+        limit: int = 24,
+    ) -> list[tuple[str, str]]:
+        ...

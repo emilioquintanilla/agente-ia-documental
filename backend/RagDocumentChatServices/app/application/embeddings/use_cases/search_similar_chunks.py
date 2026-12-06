@@ -16,18 +16,27 @@ class SearchSimilarChunks:
         self._limit = limit
         self._min_score = min_score
 
-    def execute(self, question: str, document_ids: list[str] | None = None) -> list[SearchResult]:
+    def execute(
+        self,
+        question: str,
+        document_ids: list[str] | None = None,
+        per_doc_limit: int | None = None,
+    ) -> list[SearchResult]:
         query_vector = self._embedding_provider.embed_text(question)
         unique_doc_ids = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
 
         if len(unique_doc_ids) >= 2:
-            per_doc_limit = max(3, min(self._limit, 5))
+            resolved_per_doc = (
+                max(1, per_doc_limit)
+                if isinstance(per_doc_limit, int) and per_doc_limit > 0
+                else max(3, min(self._limit, 5))
+            )
             combined: list[SearchResult] = []
             seen_chunks: set[str] = set()
             for doc_id in unique_doc_ids:
                 doc_hits = self._vector_repository.search_similar(
                     query_vector=query_vector,
-                    limit=per_doc_limit,
+                    limit=resolved_per_doc,
                     min_score=self._min_score,
                     document_ids=[doc_id],
                     query_text=question,
@@ -38,7 +47,11 @@ class SearchSimilarChunks:
                         combined.append(hit)
             return combined
 
-        effective_limit = self._limit if unique_doc_ids else max(self._limit * 2, 8)
+        effective_limit = (
+            max(1, per_doc_limit)
+            if isinstance(per_doc_limit, int) and per_doc_limit > 0
+            else (self._limit if unique_doc_ids else max(self._limit * 2, 8))
+        )
         return self._vector_repository.search_similar(
             query_vector=query_vector,
             limit=effective_limit,
@@ -66,3 +79,9 @@ class SearchSimilarChunks:
         if not callable(fetcher):
             return []
         return fetcher(document_id=document_id, chunk_indices=chunk_indices)
+
+    def list_authorized_documents(self, limit: int = 24) -> list[tuple[str, str]]:
+        lister = getattr(self._vector_repository, "list_authorized_documents", None)
+        if not callable(lister):
+            return []
+        return lister(limit=limit)
