@@ -439,3 +439,125 @@ def test_catalog_query_scales_cleanly_to_twenty_plus_documents():
     assert len(llm.last_catalog) == 22
     # Context chunks stay compact and verifiable (not 22 full chunks).
     assert len(answer.sources) <= 12
+
+
+def test_comparative_mode_prioritizes_hard_data_over_promotional_pages_and_scales_past_chunk_36():
+    from app.application.chat.use_cases.ask_document_chat import (
+        MAX_COMPARATIVE_CONTEXT_CHARS,
+        MAX_COMPARATIVE_CONTEXT_CHUNKS,
+    )
+
+    class _DeepComparativeRepo(_FakeVectorRepo):
+        def __init__(self, search_hits, all_chunks, authorized_docs, key_fact_hits):
+            super().__init__(search_hits, all_chunks)
+            self._authorized_docs = authorized_docs
+            self._key_fact_hits = key_fact_hits
+
+        def list_authorized_documents(self, limit=24):
+            return self._authorized_docs[:limit]
+
+        def get_document_chunks(self, document_ids, limit_per_document):
+            allowed = set(document_ids)
+            return sorted(
+                [c for c in self._all_chunks if c.document_id in allowed and c.chunk_index < limit_per_document],
+                key=lambda c: c.chunk_index,
+            )
+
+        def get_key_fact_chunks(self, document_ids, limit_per_document=6):
+            allowed = set(document_ids)
+            return [c for c in self._key_fact_hits if c.document_id in allowed][:limit_per_document]
+
+    # Doc 3 mimics Máster en Finanzas y Mercados Financieros: 4 promotional hits outrank semantics,
+    # while real Datos Clave sits at chunk_index=25 (reached by 36-chunk scan).
+    doc3_promos = [
+        _chunk("doc-3", 2, "¿Quiénes somos? En EUDE Business School formamos líderes globales con visión internacional desde hace más de dos décadas.", 0.87, "¿Quiénes somos?", "Máster-Mercados.md"),
+        _chunk("doc-3", 5, "Experiencia EUDE: red internacional de antiguos alumnos, eventos de networking y testimonios de egresados exitosos.", 0.85, "Experiencia EUDE", "Máster-Mercados.md"),
+        _chunk("doc-3", 8, "Nuestros pilares educativos se basan en la excelencia académica, la innovación continua y el acompañamiento personalizado.", 0.83, "Nuestros Pilares", "Máster-Mercados.md"),
+        _chunk("doc-3", 11, "Top Ranking Internacional FSO: reconocimiento destacado entre las mejores escuelas de negocios de habla hispana.", 0.81, "Rankings", "Máster-Mercados.md"),
+    ]
+    doc3_datos_clave = _chunk(
+        "doc-3",
+        25,
+        "[Documento: Máster Mercados | Sección: Datos Clave]\n"
+        "Datos Clave: Modalidad ONLINE. Comienzo: Octubre 2026. Duración: 12 meses, 60 ECTS, RVOE 20252202. Requisitos: titulación universitaria.",
+        0.0,
+        "Datos Clave",
+        "Máster-Mercados.md",
+    )
+
+    # Doc 4 is a very long manual (>36 chunks) whose Requisitos y Condiciones sit at chunk_index=58 (rescued by get_key_fact_chunks).
+    doc4_promos = [
+        _chunk("doc-4", 1, "Sobre nosotros y nuestra historia institucional en formación financiera ejecutiva para empresas de todo el mundo.", 0.84, "Sobre nosotros", "Máster-Extenso.md"),
+        _chunk("doc-4", 3, "Por qué elegirnos: comunidad global de egresados y reconocimientos internacionales en formación superior.", 0.80, "Por qué elegirnos", "Máster-Extenso.md"),
+    ]
+    doc4_deep_key_facts = _chunk(
+        "doc-4",
+        58,
+        "[Documento: Máster Extenso | Sección: Requisitos y Condiciones]\n"
+        "Requisitos y condiciones: Duración 18 meses, 1500 horas, 90 créditos ECTS, plazo de inscripción hasta noviembre y modalidades de pago en 6 cuotas.",
+        0.0,
+        "Requisitos y Condiciones",
+        "Máster-Extenso.md",
+    )
+
+    search_hits = [*doc3_promos, *doc4_promos]
+    all_chunks = [*doc3_promos, doc3_datos_clave, *doc4_promos, doc4_deep_key_facts]
+    repo = _DeepComparativeRepo(
+        search_hits=search_hits,
+        all_chunks=all_chunks,
+        authorized_docs=[
+            ("doc-3", "Máster-Mercados.md"),
+            ("doc-4", "Máster-Extenso.md"),
+        ],
+        key_fact_hits=[doc4_deep_key_facts],
+    )
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    answer = chat.execute("Haz una tabla comparativa y ficha técnica de cada máster", document_ids=[])
+    assert answer.provider_status == "ok"
+    doc3_indices = [s.chunk_index for s in answer.sources if s.document_id == "doc-3"]
+    doc4_indices = [s.chunk_index for s in answer.sources if s.document_id == "doc-4"]
+
+    # Chunk 25 (Datos Clave) MUST beat the 4 promotional pages in doc-3!
+    assert 25 in doc3_indices
+    # Chunk 58 (beyond chunk 36) MUST be rescued via get_key_fact_chunks in doc-4!
+    assert 58 in doc4_indices
+    assert len(answer.sources) <= MAX_COMPARATIVE_CONTEXT_CHUNKS
+    assert sum(len(s.content) for s in answer.sources) <= MAX_COMPARATIVE_CONTEXT_CHARS
+
+
+def test_focused_module_query_prunes_tangential_other_modules_while_general_query_keeps_cross_cutting_coverage():
+    mod5 = "Finanzas y Dirección Financiera > 5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA"
+    c32 = _chunk("doc-fin", 32, "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA\nIntroducción general al módulo 5.", 0.90, mod5)
+    c33 = _chunk("doc-fin", 33, "1. Financiación obtenida directamente de los inversores.", 0.0, f"{mod5} > 1. Financiación")
+    c34 = _chunk("doc-fin", 34, "2. Financiación bancaria y pagarés en el MARF.", 0.0, f"{mod5} > 2. MARF")
+    c35 = _chunk("doc-fin", 35, "3.3. GESTIÓN DE TESORERÍA EN OTRO PROGRAMA\nBloque ajeno de otro módulo.", 0.0, "3.3. GESTIÓN DE TESORERÍA")
+    tangential = _chunk("doc-fin", 80, "En el módulo 9 se menciona brevemente la gestión de tesorería internacional.", 0.65, "Finanzas y Dirección Financiera > 9 FINANZAS INTERNACIONALES")
+    other_doc = _chunk("doc-mercados", 33, "3.3. GESTIÓN DE TESORERÍA\nPrevisiones de caja, cash pooling y riesgo cambiario.", 0.72, "3.3. GESTIÓN DE TESORERÍA", "Máster-Mercados.md")
+
+    repo = _FakeVectorRepo(
+        search_hits=[c32, other_doc, tangential],
+        all_chunks=[c32, c33, c34, c35, tangential, other_doc],
+    )
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    # 1. Focused module query: MUST prune tangential Module 9 & other_doc and NEVER cross into 3.3.
+    focused = chat.execute("dame los temas del modulo FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA")
+    focused_pairs = {(s.document_id, s.chunk_index) for s in focused.sources}
+    assert ("doc-fin", 32) in focused_pairs
+    assert ("doc-fin", 33) in focused_pairs
+    assert ("doc-fin", 34) in focused_pairs
+    assert ("doc-fin", 35) not in focused_pairs
+    assert ("doc-fin", 80) not in focused_pairs
+    assert ("doc-mercados", 33) not in focused_pairs
+
+    # 2. General cross-cutting topic query: MUST preserve coverage across both documents/modules!
+    general = chat.execute("¿Qué dicen los documentos sobre gestión de tesorería?")
+    general_docs = {s.document_id for s in general.sources}
+    assert general_docs == {"doc-fin", "doc-mercados"}
+    assert any(s.document_id == "doc-fin" and s.chunk_index == 80 for s in general.sources)
+

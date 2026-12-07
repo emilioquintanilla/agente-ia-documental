@@ -85,3 +85,13 @@ class SearchSimilarChunks:
         if not callable(lister):
             return []
         return lister(limit=limit)
+
+    def get_key_fact_chunks(
+        self,
+        document_ids: list[str],
+        limit_per_document: int = 6,
+    ) -> list[SearchResult]:
+        fetcher = getattr(self._vector_repository, "get_key_fact_chunks", None)
+        if not callable(fetcher):
+            return []
+        return fetcher(document_ids=document_ids, limit_per_document=limit_per_document)

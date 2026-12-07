@@ -140,3 +140,5 @@ def test_comparative_mode_applies_safe_3200_token_floor_and_catalog_block_stays_
     assert "- Master-IA.md" in user_msg
     assert user_msg.index("<document_catalog>") < user_msg.index("<document_context>")
     assert "[Fuente 2]" not in user_msg
+    assert "lista numerada consecutiva real (1., 2., 3., 4.)" in comp_payload["messages"][0]["content"]
+    assert "subviñetas indentadas" in comp_payload["messages"][0]["content"]

@@ -268,21 +268,31 @@
 
 .md-list {
   margin: 0;
-  padding-left: 1.35rem;
+  padding-left: 1.4rem;
   display: grid;
   gap: 6px;
 }
 
 .md-list--ordered {
-  gap: 10px;
+  padding-left: 1.55rem;
+  gap: 12px;
+}
+
+.md-list--ordered > li::marker {
+  font-weight: 600;
+  color: var(--foreground-muted);
 }
 
 .md-sublist {
   margin: 6px 0 2px;
-  padding-left: 1.2rem;
+  padding-left: 1.35rem;
   display: grid;
-  gap: 4px;
+  gap: 5px;
   list-style-type: disc;
+}
+
+.md-list--unordered .md-sublist {
+  list-style-type: circle;
 }
 
 .md-divider {
@@ -298,6 +308,25 @@
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.safe-markdown .ui-table-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.safe-markdown .ui-table-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.safe-markdown .ui-table-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+}
+
+.safe-markdown .ui-table-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--foreground-muted);
 }
 
 .md-table {
@@ -566,6 +595,15 @@ button.citation-chip:focus-visible {
   border-radius: 999px;
   background: var(--surface);
   border: 1px solid var(--border);
+}
+
+.source-badge-meta--section {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 .source-badge-score {
@@ -1381,5 +1419,9 @@ button.citation-chip:focus-visible {
     border-top: 1px solid var(--border);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     padding: 16px;
+  }
+
+  .source-badge-meta--section {
+    max-width: min(170px, 60vw);
   }
 }
