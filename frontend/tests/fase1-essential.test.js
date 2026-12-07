@@ -133,6 +133,11 @@ test("Fase 1.3: SourceList and SourceExcerptModal show exact excerpt and hide em
     assert.ok(listHtml.includes("manual_compras.pdf"));
     assert.ok(listHtml.includes("Pág. 7"));
     assert.ok(listHtml.includes("Aprobaciones"));
+    assert.ok(
+      listHtml.includes(
+        'class="source-badge-meta source-badge-meta--section" title="Aprobaciones"',
+      ),
+    );
     assert.ok(listHtml.includes("86 %"));
     assert.ok(listHtml.includes("notas_internas.docx"));
     assert.ok(!listHtml.includes("Pág. null"));

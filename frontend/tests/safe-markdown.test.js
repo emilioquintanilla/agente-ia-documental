@@ -154,6 +154,21 @@ test("SafeMarkdown normalizes citation variants, preserves consecutive ordered l
     assert.match(html, /aria-label="Fuente 2 · IA\.md · Datos Clave">2<\/button>/);
     assert.match(html, /aria-label="Fuente 3 · Finanzas\.md · Módulo 6">3<\/button>/);
     assert.doesNotMatch(html, /【Fuente/);
+
+    // Indented sub-bullets inside unordered lists also nest cleanly as <ul class="md-sublist">
+    const nestedUnorderedHtml = renderToStaticMarkup(
+      React.createElement(SafeMarkdown, {
+        content: [
+          "- **Bloque principal**",
+          "  - Subtema 1",
+          "  - Subtema 2",
+        ].join("\n"),
+      }),
+    );
+    assert.match(nestedUnorderedHtml, /class="md-list md-list--unordered"/);
+    assert.match(nestedUnorderedHtml, /class="md-sublist"/);
+    assert.match(nestedUnorderedHtml, /Subtema 1/);
+    assert.match(nestedUnorderedHtml, /Subtema 2/);
   } finally {
     await server.close();
   }

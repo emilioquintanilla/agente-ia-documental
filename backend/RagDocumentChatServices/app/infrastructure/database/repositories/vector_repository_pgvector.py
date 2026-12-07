@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from sqlalchemy import bindparam, func, literal, or_, select
+from sqlalchemy import bindparam, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from app.config.security import is_superadmin_user, tenant_ids_for_role, tenant_memberships, user_groups, user_id
@@ -239,6 +239,83 @@ class VectorRepositoryPgVector:
             .all()
         )
         return [(str(row.document_id), str(row.filename or "")) for row in rows]
+
+    def get_key_fact_chunks(
+        self,
+        document_ids: list[str],
+        limit_per_document: int = 6,
+    ) -> list[SearchResult]:
+        """Retrieves key-fact / technical-sheet chunks anywhere in authorized documents (scales past chunk 36)."""
+        unique_ids = list(dict.fromkeys(doc_id for doc_id in document_ids if doc_id))
+        if not unique_ids:
+            return []
+
+        ts_query = func.websearch_to_tsquery(
+            "spanish",
+            (
+                '"datos clave" OR ficha OR requisitos OR condiciones OR duracion OR modalidad '
+                "OR creditos OR ects OR rvoe OR titulacion OR plazo OR monto OR comienzo OR horario"
+            ),
+        )
+        section_text = func.coalesce(DocumentEmbeddingModel.metadata_["section"].astext, "")
+        section_match = or_(
+            section_text.ilike("%datos clave%"),
+            section_text.ilike("%ficha%"),
+            section_text.ilike("%requisit%"),
+            section_text.ilike("%condicion%"),
+            section_text.ilike("%durac%"),
+            section_text.ilike("%modalidad%"),
+            section_text.ilike("%titulac%"),
+            section_text.ilike("%credit%"),
+            section_text.ilike("%plazo%"),
+            section_text.ilike("%monto%"),
+        )
+        section_priority = case((section_match, 1), else_=0).label("section_priority")
+        fts_rank = func.ts_rank_cd(DocumentEmbeddingModel.content_tsv, ts_query).label("fts_rank")
+
+        results: list[SearchResult] = []
+        per_doc_cap = max(1, limit_per_document)
+        for document_id in unique_ids:
+            statement = self._session.query(
+                DocumentEmbeddingModel.chunk_id,
+                DocumentEmbeddingModel.document_id,
+                DocumentEmbeddingModel.chunk_index,
+                DocumentEmbeddingModel.chunk_content,
+                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+                section_priority,
+                fts_rank,
+            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+            statement = self._apply_access_filter(statement)
+            rows = (
+                statement.filter(
+                    DocumentEmbeddingModel.document_id == document_id,
+                    or_(section_match, DocumentEmbeddingModel.content_tsv.op("@@")(ts_query)),
+                )
+                .order_by(
+                    section_priority.desc(),
+                    fts_rank.desc(),
+                    DocumentEmbeddingModel.chunk_index.asc(),
+                )
+                .limit(per_doc_cap)
+                .all()
+            )
+            results.extend(
+                SearchResult(
+                    document_id=str(row.document_id),
+                    chunk_id=str(row.chunk_id),
+                    chunk_index=row.chunk_index,
+                    content=row.chunk_content,
+                    score=0.0,
+                    filename=(row.chunk_metadata or {}).get("filename"),
+                    metadata={
+                        **(row.chunk_metadata or {}),
+                        "retrieval_channel": "key_facts",
+                        "fts_rank": float(row.fts_rank or 0.0),
+                    },
+                )
+                for row in rows
+            )
+        return results
 
     def _apply_access_filter(self, statement):
         if is_superadmin_user(self._current_user):

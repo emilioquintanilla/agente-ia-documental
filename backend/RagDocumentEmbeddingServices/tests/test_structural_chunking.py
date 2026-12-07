@@ -202,3 +202,61 @@ def test_generic_section_inherits_document_label_from_filename():
     assert len(plain_chunks) == 1
     assert plain_chunks[0].content == "Synthetic original"
 
+
+def test_ocr_noise_headings_do_not_hijack_explicit_markdown_sections_and_preserve_codes_and_tables():
+    repo = _RecordingRepository()
+    creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=1200, chunk_overlap=160, embedding_model="e5")
+    text = (
+        "# 0\n\n"
+        "## ONLINE\n\n"
+        "## EUDE EUDE EUROPEAN BUSINESS SCHOOL\n\n"
+        "## 7POLI POLITÉCNICO GRANCOLOMBIANO\n\n"
+        "TOP FSORANKING EUDE5\n\n"
+        "Reconocimiento institucional en formación directiva.\n\n"
+        "###### **Datos Clave**\n\n"
+        "| Campo | Detalle |\n"
+        "| --- | --- |\n"
+        "| Modalidad | ONLINE |\n"
+        "| Comienzo | Septiembre 2026 |\n"
+        "| Duración | 12 meses (60 ECTS, RVOE 20252202) |\n\n"
+        "###### 2.3. MERCADOS DE RENTA VARIABLE\n\n"
+        "Análisis fundamental, valoración por múltiplos y normativa ISO 9001 aplicable.\n\n"
+        "###### 3.3. GESTIÓN DE TESORERÍA\n\n"
+        "Planificación de liquidez corporativa conforme a ARTÍCULO 5 y ANEXO 1 del manual.\n\n"
+        "###### Docente\n\n"
+        "Claustro de directivos financieros en activo con experiencia en banca de inversión."
+    )
+    chunks = creator.execute(
+        "doc-mercados",
+        text,
+        metadata={"filename": "Máster en Finanzas y Mercados Financieros.md"},
+    )
+
+    sections = [c.metadata.get("section") for c in chunks if c.metadata]
+    # None of the OCR noise / badge stamps may appear as a section or parent path!
+    assert all("TOP FSORANKING" not in (s or "") for s in sections)
+    assert all("7POLI" not in (s or "") for s in sections)
+    assert all("EUDE EUDE" not in (s or "") for s in sections)
+    assert all((s or "") != "ONLINE" and not (s or "").startswith("ONLINE >") for s in sections)
+    assert all((s or "") != "0" and not (s or "").startswith("0 >") for s in sections)
+
+    # Every explicit Markdown heading is preserved cleanly (without redundant ** bold markers).
+    datos_clave = next(c for c in chunks if "Septiembre 2026" in c.content)
+    assert datos_clave.metadata["section"] == "Datos Clave"
+    assert "[Documento: Máster en Finanzas y Mercados Financieros | Sección: Datos Clave]" in datos_clave.content
+    assert "| Modalidad | ONLINE |" in datos_clave.content
+    assert "RVOE 20252202" in datos_clave.content
+
+    sec_23 = next(c for c in chunks if "valoración por múltiplos" in c.content)
+    assert sec_23.metadata["section"] == "2.3. MERCADOS DE RENTA VARIABLE"
+    assert "ISO 9001" in sec_23.content
+
+    sec_33 = next(c for c in chunks if "Planificación de liquidez" in c.content)
+    assert sec_33.metadata["section"] == "3.3. GESTIÓN DE TESORERÍA"
+    assert "ARTÍCULO 5" in sec_33.content
+    assert "ANEXO 1" in sec_33.content
+
+    docente = next(c for c in chunks if "Claustro de directivos" in c.content)
+    assert docente.metadata["section"] == "Docente"
+
+

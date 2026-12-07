@@ -115,19 +115,82 @@ SHEET_OVERVIEW_KEYWORDS = (
 )
 KEY_FACT_SIGNALS = (
     "datos clave",
+    "ficha",
     "modalidad",
     "duracion",
     "comienzo",
     "fecha de inicio",
+    "fechas",
     "titulacion",
+    "requisitos",
+    "condiciones",
     "dirigido a",
     "objetivos",
     "metodologia",
     "creditos",
     "ects",
+    "rvoe",
+    "horas",
+    "meses",
+    "plazo",
+    "plazos",
+    "monto",
+    "montos",
+    "precio",
+    "costo",
+    "importe",
     "plan de estudios",
     "estructura del programa",
 )
+KEY_FACT_SECTION_SIGNALS = (
+    "datos clave",
+    "ficha",
+    "requisitos",
+    "condiciones",
+    "duracion",
+    "modalidad",
+    "titulacion",
+    "creditos",
+    "plazos",
+    "montos",
+)
+PROMOTIONAL_FILLER_SIGNALS = (
+    "quienes somos",
+    "sobre nosotros",
+    "nuestra historia",
+    "nuestros pilares",
+    "pilares",
+    "testimonios",
+    "opiniones de alumnos",
+    "por que elegirnos",
+    "porque elegirnos",
+    "bienvenido a eude",
+    "experiencia eude",
+    "ranking internacional",
+    "top ranking",
+    "fso ranking",
+    "fsoranking",
+)
+_HARD_DATA_NUMERIC_RE = re.compile(
+    r"\b(?:\d+\s*(?:meses|horas|creditos|ects|semanas|dias|anos|modulos|cuotas)|rvoe\s*\d+)\b",
+    re.IGNORECASE,
+)
+_SPECIFIC_SECTION_QUERY_RE = re.compile(
+    r"\b(?:modulo|capitulo|articulo|seccion|unidad|bloque|anexo|apartado|temas?\s+del|temario\s+del|contenido\s+del)\b",
+    re.IGNORECASE,
+)
+_QUERY_SECTION_NUM_RE = re.compile(
+    r"\b(?:modulo|capitulo|articulo|seccion|unidad|bloque|anexo|apartado)\s+(\d+(?:\.\d+)*)\b",
+    re.IGNORECASE,
+)
+_LEADING_MAJOR_NUM_RE = re.compile(r"^(?:(?:m[oó]dulo|cap[ií]tulo|unidad|bloque|parte|art[ií]culo|anexo)\s+)?(\d+)\b", re.IGNORECASE)
+_MULTI_LEVEL_SECTION_NUM_RE = re.compile(r"^(\d+)\.\d+(?:\.\d+)*\.?\s+")
+_SECTION_QUERY_STOPWORDS = {
+    "de", "del", "la", "las", "el", "los", "y", "en", "con", "por", "para", "un", "una", "unos", "unas",
+    "dame", "dime", "indica", "indicame", "explica", "explicame", "detalla", "detallame", "lista", "enumera",
+    "cuales", "cual", "son", "que", "tiene", "contiene", "incluye", "temas", "tema", "temario", "contenido",
+    "contenidos", "subtemas", "modulo", "capitulo", "articulo", "seccion", "unidad", "bloque", "anexo", "apartado",
+}
 _TITLE_STOPWORDS = {
     "de", "del", "la", "las", "el", "los", "y", "en", "con", "por", "para", "un", "una", "unos", "unas",
     "sobre", "entre", "cada", "todos", "todas", "ambos", "ambas", "ficha", "tecnica", "fichas", "tecnicas",
@@ -230,14 +293,35 @@ def _title_overlap_score(question: str, filename: str) -> float:
     return len(q_tokens & f_tokens) / max(1, min(len(q_tokens), len(f_tokens)))
 
 
+def _is_promotional_filler_chunk(result) -> bool:
+    """True only for institutional/promotional pages (e.g. ¿Quiénes somos?, Experiencia, Historia) lacking hard facts."""
+    section_norm = _normalize_ascii(str((result.metadata or {}).get("section") or ""))
+    body_norm = _normalize_ascii(_strip_context_prefix(result.content or ""))
+    opening_norm = f"{section_norm} {body_norm[:320]}"
+    if not any(signal in opening_norm for signal in PROMOTIONAL_FILLER_SIGNALS):
+        return False
+    # Never penalize a chunk that actually provides structured hard data (duration, credits, RVOE, Datos Clave).
+    if any(sec_sig in section_norm for sec_sig in KEY_FACT_SECTION_SIGNALS):
+        return False
+    if _HARD_DATA_NUMERIC_RE.search(body_norm):
+        return False
+    hard_hits = sum(1 for signal in KEY_FACT_SIGNALS if signal in body_norm)
+    return hard_hits < 2
+
+
 def _key_fact_bonus(result) -> float:
-    """Scores substantive chunks that contain technical-sheet / key-program facts (e.g. Datos Clave)."""
+    """Scores substantive chunks that contain technical-sheet / hard-data facts (Datos Clave, requisitos, plazos)."""
     if _is_low_substance_chunk(result):
         return -1.0
-    normalized = _normalize_ascii(f"{(result.metadata or {}).get('section') or ''} {result.content or ''}")
-    hits = sum(1 for signal in KEY_FACT_SIGNALS if signal in normalized)
+    section_norm = _normalize_ascii(str((result.metadata or {}).get("section") or ""))
+    body_norm = _normalize_ascii(_strip_context_prefix(result.content or ""))
+    combined = f"{section_norm} {body_norm}"
+    section_bonus = 2.0 if any(signal in section_norm for signal in KEY_FACT_SECTION_SIGNALS) else 0.0
+    signal_hits = sum(1 for signal in KEY_FACT_SIGNALS if signal in combined)
+    numeric_hits = min(3, len(_HARD_DATA_NUMERIC_RE.findall(body_norm)))
     length_bonus = 0.25 if len(_strip_context_prefix(result.content or "")) >= 220 else 0.0
-    return hits * 0.5 + length_bonus
+    promo_penalty = 1.25 if _is_promotional_filler_chunk(result) else 0.0
+    return section_bonus + signal_hits * 0.5 + numeric_hits * 0.8 + length_bonus - promo_penalty
 
 
 def _section_parts(section: str | None) -> list[str]:
@@ -249,6 +333,69 @@ def _section_parts(section: str | None) -> list[str]:
 def _looks_like_major_all_caps(segment: str) -> bool:
     letters = [ch for ch in segment if ch.isalpha()]
     return len(letters) >= 10 and (sum(1 for ch in letters if ch.isupper()) / len(letters)) >= 0.85
+
+
+def _extract_leading_major_number(segment: str) -> str | None:
+    multi = _MULTI_LEVEL_SECTION_NUM_RE.match(segment.strip())
+    if multi:
+        return multi.group(1)
+    match = _LEADING_MAJOR_NUM_RE.match(segment.strip())
+    return match.group(1) if match else None
+
+
+def _is_specific_section_query(question: str) -> bool:
+    return bool(_SPECIFIC_SECTION_QUERY_RE.search(_normalize_ascii(question)))
+
+
+def _matches_specific_section_seed(question: str, top_seed) -> bool:
+    """True only when the user asks about a specific module/chapter/article/section AND Seed #1 strongly matches it."""
+    if not question or not _is_specific_section_query(question):
+        return False
+    if _cosine_of(top_seed) < 0.70:
+        return False
+    seed_section = str((top_seed.metadata or {}).get("section") or "").strip()
+    if not seed_section:
+        return False
+
+    q_norm = _normalize_ascii(question)
+    sec_norm = _normalize_ascii(seed_section)
+    q_topics = {tok for tok in _token_set(q_norm) if tok not in _SECTION_QUERY_STOPWORDS and not tok.isdigit()}
+    sec_tokens = {tok for tok in _token_set(sec_norm) if tok not in _SECTION_QUERY_STOPWORDS}
+
+    # Case 1: Question names a specific number (e.g. "módulo 5", "artículo 12") matching a section segment.
+    num_match = _QUERY_SECTION_NUM_RE.search(q_norm)
+    if num_match:
+        target_num = num_match.group(1)
+        for part in _section_parts(seed_section):
+            if _extract_leading_major_number(part) == target_num.split(".")[0]:
+                if not q_topics or len(q_topics & sec_tokens) >= 1:
+                    return True
+
+    # Case 2: Question names a specific module/section title with high lexical overlap against Seed #1's section.
+    if len(q_topics) >= 2:
+        overlap = len(q_topics & sec_tokens)
+        if overlap >= 2 and (overlap / len(q_topics)) >= 0.50:
+            return True
+    return False
+
+
+def _shares_module_family(seed_section: str | None, candidate_section: str | None) -> bool:
+    """True when candidate_section belongs to the same section/module family as seed_section."""
+    seed_parts = _section_parts(seed_section)
+    cand_parts = _section_parts(candidate_section)
+    if not seed_parts or not cand_parts:
+        return False
+    seed_norm = [p.lower() for p in seed_parts]
+    cand_norm = [p.lower() for p in cand_parts]
+    if cand_norm == seed_norm:
+        return True
+    if len(cand_norm) > len(seed_norm) and cand_norm[: len(seed_norm)] == seed_norm:
+        return True
+    if len(seed_norm) > len(cand_norm) and seed_norm[: len(cand_norm)] == cand_norm:
+        return True
+    if len(seed_norm) >= 2 and len(cand_norm) >= 2 and cand_norm[:2] == seed_norm[:2]:
+        return True
+    return False
 
 
 def _is_compatible_neighbor_section(
@@ -273,6 +420,14 @@ def _is_compatible_neighbor_section(
     if neighbor_norm == seed_norm:
         return True
 
+    # Guard against crossing into a differently numbered multi-level section (e.g. "3.3. ..." while in Module 5).
+    seed_leaf = seed_parts[-1]
+    neighbor_leaf = neighbor_parts[-1]
+    seed_major_num = _extract_leading_major_number(seed_leaf)
+    neighbor_multi_num = _MULTI_LEVEL_SECTION_NUM_RE.match(neighbor_leaf)
+    if seed_major_num and neighbor_multi_num and neighbor_multi_num.group(1) != seed_major_num:
+        return False
+
     # 2. Backward step: allow parent section right before a subsection hit (e.g. module intro before subtopic 1).
     if not forward:
         return len(neighbor_norm) < len(seed_norm) and seed_norm[: len(neighbor_norm)] == neighbor_norm
@@ -287,24 +442,23 @@ def _is_compatible_neighbor_section(
 
     # 5. Forward step at depth == 2 (no H1 title): sibling numbered subsections under the same parent module.
     if len(seed_norm) == 2 and len(neighbor_norm) == 2 and neighbor_norm[0] == seed_norm[0]:
-        seed_leaf = seed_parts[1]
-        neighbor_leaf = neighbor_parts[1]
+        seed_sub = seed_parts[1]
+        neighbor_sub = neighbor_parts[1]
         if (
-            _NUMBERED_SUBSECTION_RE.match(seed_leaf)
-            and _NUMBERED_SUBSECTION_RE.match(neighbor_leaf)
-            and not _MAJOR_MODULE_RE.match(neighbor_leaf)
-            and not _looks_like_major_all_caps(neighbor_leaf)
+            _NUMBERED_SUBSECTION_RE.match(seed_sub)
+            and _NUMBERED_SUBSECTION_RE.match(neighbor_sub)
+            and not _MAJOR_MODULE_RE.match(neighbor_sub)
+            and not _looks_like_major_all_caps(neighbor_sub)
         ):
             return True
 
     # 6. Defensive fallback for irregular/pre-reindex docs: a major module header followed immediately by
     # flat numbered subtopics ("1. ...", "2. ...", "3. ...", "4. ...").
-    seed_leaf = seed_parts[-1]
-    neighbor_leaf = neighbor_parts[-1]
     if (
         len(neighbor_parts) == 1
         and (_looks_like_major_all_caps(seed_leaf) or _MAJOR_MODULE_RE.match(seed_leaf))
         and _NUMBERED_SUBSECTION_RE.match(neighbor_leaf)
+        and not _MULTI_LEVEL_SECTION_NUM_RE.match(neighbor_leaf)
         and not _MAJOR_MODULE_RE.match(neighbor_leaf)
         and not _looks_like_major_all_caps(neighbor_leaf)
     ):
@@ -532,6 +686,7 @@ class AskDocumentChat:
         per_doc_quota = max(3, min(5, MAX_COMPARATIVE_CONTEXT_CHUNKS // len(active_docs)))
         is_sheet_overview = self._is_sheet_overview_request(question)
         doc_context_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
+        key_fact_fetcher = getattr(self._search_similar_chunks, "get_key_fact_chunks", None)
 
         per_doc_candidates: dict[str, list] = {}
         for doc_id in active_docs:
@@ -542,33 +697,71 @@ class AskDocumentChat:
                     seen_pos.add(hit.chunk_index)
                     deduped.append(hit)
 
-            # Complement with substantive key-fact / overview chunks (e.g. Datos Clave) when building technical sheets
-            # or when semantic hits alone don't fill the per-document quota.
-            substantive_count = sum(1 for item in deduped if not _is_low_substance_chunk(item))
-            if callable(doc_context_fetcher) and (is_sheet_overview or substantive_count < per_doc_quota):
-                raw_overview = doc_context_fetcher(document_ids=[doc_id], limit_per_document=20)
-                overview_candidates = [
-                    item
-                    for item in raw_overview
-                    if item.chunk_index not in seen_pos and not _is_low_substance_chunk(item)
-                ]
-                overview_candidates.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
-                base_score = max(_cosine_of(hit) for hit in deduped)
-                needed_overview = max(2 if is_sheet_overview else 0, per_doc_quota - substantive_count)
-                for extra in overview_candidates[:needed_overview]:
-                    seen_pos.add(extra.chunk_index)
-                    deduped.append(
-                        replace(
-                            extra,
-                            score=round(max(self._min_similarity_score, base_score - 0.02), 4),
-                            metadata={**(extra.metadata or {}), "retrieval_channel": "overview"},
-                        )
-                    )
+            base_score = max(_cosine_of(hit) for hit in deduped)
+            extra_pool: list = []
+            extra_seen: set[int] = set(seen_pos)
 
-            # Always prefer substantive chunks ahead of empty slide dividers / TOCs.
-            substantive = [item for item in deduped if not _is_low_substance_chunk(item)]
-            fallback = [item for item in deduped if _is_low_substance_chunk(item)]
-            per_doc_candidates[doc_id] = [*substantive, *fallback][:per_doc_quota]
+            # 1. Widen initial document scan to 36 chunks so Datos Clave / Ficha sections around chunk 25+ are reached.
+            if callable(doc_context_fetcher):
+                for item in doc_context_fetcher(document_ids=[doc_id], limit_per_document=36):
+                    if item.chunk_index not in extra_seen and not _is_low_substance_chunk(item):
+                        extra_seen.add(item.chunk_index)
+                        extra_pool.append(item)
+
+            # 2. Scalable fallback for very long documents (>36 chunks): lightweight SQL/FTS lookup under _apply_access_filter.
+            if callable(key_fact_fetcher):
+                for item in key_fact_fetcher(document_ids=[doc_id], limit_per_document=6):
+                    if item.chunk_index not in extra_seen and not _is_low_substance_chunk(item):
+                        extra_seen.add(item.chunk_index)
+                        extra_pool.append(item)
+
+            extra_pool.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
+            substantive_non_promo = sum(
+                1 for item in deduped if not _is_low_substance_chunk(item) and not _is_promotional_filler_chunk(item)
+            )
+            needed_overview = max(2 if is_sheet_overview else 1, per_doc_quota - substantive_non_promo)
+            for extra in extra_pool[: max(needed_overview, 2)]:
+                if _key_fact_bonus(extra) < 1.0 and substantive_non_promo >= per_doc_quota:
+                    continue
+                seen_pos.add(extra.chunk_index)
+                deduped.append(
+                    replace(
+                        extra,
+                        score=round(max(self._min_similarity_score, base_score - 0.02), 4),
+                        metadata={**(extra.metadata or {}), "retrieval_channel": "overview"},
+                    )
+                )
+
+            # Partition candidates: reserve 1-2 guaranteed slots for structured hard-data chunks ahead of promotional filler.
+            non_low = [item for item in deduped if not _is_low_substance_chunk(item)]
+            low_fallback = [item for item in deduped if _is_low_substance_chunk(item)]
+            factual = [item for item in non_low if not _is_promotional_filler_chunk(item)]
+            promotional = [item for item in non_low if _is_promotional_filler_chunk(item)]
+
+            hard_data_ranked = sorted(
+                [item for item in factual if _key_fact_bonus(item) >= 1.5],
+                key=lambda item: (_key_fact_bonus(item), _cosine_of(item), -item.chunk_index),
+                reverse=True,
+            )
+            reserved_slots = min(2 if is_sheet_overview else 1, max(1, per_doc_quota - 1))
+            selected: list = []
+            selected_positions: set[int] = set()
+            for item in hard_data_ranked[:reserved_slots]:
+                selected.append(item)
+                selected_positions.add(item.chunk_index)
+
+            factual_ranked = sorted(factual, key=_rank_priority, reverse=True)
+            for pool in (factual_ranked, sorted(promotional, key=_rank_priority, reverse=True), low_fallback):
+                for item in pool:
+                    if len(selected) >= per_doc_quota:
+                        break
+                    if item.chunk_index not in selected_positions:
+                        selected_positions.add(item.chunk_index)
+                        selected.append(item)
+                if len(selected) >= per_doc_quota:
+                    break
+
+            per_doc_candidates[doc_id] = selected[:per_doc_quota]
 
         # Rank active documents by their strongest substantive hit.
         ordered_docs = sorted(
@@ -613,7 +806,7 @@ class AskDocumentChat:
         final_items.sort(key=lambda item: (doc_rank.get(item.document_id, 999), item.chunk_index))
         return final_items
 
-    def _expand_neighbor_chunks(self, seeds: list) -> list:
+    def _expand_neighbor_chunks(self, seeds: list, question: str = "") -> list:
         """Expands contiguous chunks (same section or child subsections) within Groq token budget without duplicates."""
         if not seeds:
             return []
@@ -621,6 +814,23 @@ class AskDocumentChat:
         fetcher = getattr(self._search_similar_chunks, "get_adjacent_chunks", None)
         if not callable(fetcher):
             return seeds
+
+        # Activate tangential-seed pruning ONLY when the question targets a specific module/chapter/article/section
+        # AND Seed #1 matches that section title with high confidence; general cross-cutting queries stay intact.
+        focused_section_mode = _matches_specific_section_seed(question, seeds[0])
+        active_seeds = seeds
+        if focused_section_mode:
+            top_seed = seeds[0]
+            top_section = (top_seed.metadata or {}).get("section")
+            active_seeds = [
+                seed
+                for seed in seeds
+                if seed.chunk_id == top_seed.chunk_id
+                or (
+                    seed.document_id == top_seed.document_id
+                    and _shares_module_family(top_section, (seed.metadata or {}).get("section"))
+                )
+            ]
 
         max_chunks = min(MAX_EXPANDED_CONTEXT_CHUNKS, MAX_CONTEXT_CHUNKS)
         seen_chunk_ids: set[str] = set()
@@ -642,22 +852,26 @@ class AskDocumentChat:
             total_chars += chunk_len
             return True
 
-        for seed in seeds:
+        for seed in active_seeds:
             try_add(seed)
 
-        # Choose top seeds to expand: top hit of each distinct document first, up to MAX_NEIGHBOR_SEEDS.
-        expansion_seeds: list = []
-        seen_seed_docs: set[str] = set()
-        for seed in seeds:
-            if seed.document_id not in seen_seed_docs:
-                seen_seed_docs.add(seed.document_id)
-                expansion_seeds.append(seed)
-                if len(expansion_seeds) >= MAX_NEIGHBOR_SEEDS:
-                    break
-        if len(expansion_seeds) == 1 and len(seeds) > 1:
-            second = seeds[1]
-            if _cosine_of(second) >= max(self._min_similarity_score, 0.50):
-                expansion_seeds.append(second)
+        # Choose top seeds to expand: in focused-section mode expand only the matched module seed;
+        # otherwise expand top hit of each distinct document first, up to MAX_NEIGHBOR_SEEDS.
+        if focused_section_mode:
+            expansion_seeds = [active_seeds[0]]
+        else:
+            expansion_seeds = []
+            seen_seed_docs: set[str] = set()
+            for seed in active_seeds:
+                if seed.document_id not in seen_seed_docs:
+                    seen_seed_docs.add(seed.document_id)
+                    expansion_seeds.append(seed)
+                    if len(expansion_seeds) >= MAX_NEIGHBOR_SEEDS:
+                        break
+            if len(expansion_seeds) == 1 and len(active_seeds) > 1:
+                second = active_seeds[1]
+                if _cosine_of(second) >= max(self._min_similarity_score, 0.50):
+                    expansion_seeds.append(second)
 
         for rank, seed in enumerate(expansion_seeds):
             if len(final_items) >= max_chunks or total_chars >= MAX_EXPANDED_CONTEXT_CHARS:
@@ -869,7 +1083,7 @@ class AskDocumentChat:
                     ]
                     return trimmed, "comparative", None
             seeds = self._balance_results_by_document(results, document_ids=document_ids, question=question)
-            results = self._expand_neighbor_chunks(seeds)
+            results = self._expand_neighbor_chunks(seeds, question=question)
         trimmed = [
             replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
             for result in results[:MAX_CONTEXT_CHUNKS]

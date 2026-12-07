@@ -33,3 +33,10 @@ class VectorRepository(Protocol):
         limit: int = 24,
     ) -> list[tuple[str, str]]:
         ...
+
+    def get_key_fact_chunks(
+        self,
+        document_ids: list[str],
+        limit_per_document: int = 6,
+    ) -> list[SearchResult]:
+        ...

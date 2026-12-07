@@ -21,6 +21,11 @@ NUMBERED_SUBTOPIC_RE = re.compile(r"^\d+(?:\.\d+)*[.)]\s+")
 MULTI_LEVEL_PREFIX_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*\.?\s+")
 ALPHA_WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÑÜáéíóúñü]+")
 SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+")
+INLINE_BOLD_RE = re.compile(r"(?:\*\*([^*\n]+?)\*\*|__([^_\n]+?)__)")
+OCR_GLUED_DIGIT_RE = re.compile(
+    r"(?:\b\d+[A-ZÁÉÍÓÚÑÜ]{3,}\b|\b(?!(?:ISO|IFRS|NIIF|UNE|RFC|RVOE)\d)[A-ZÁÉÍÓÚÑÜ]{3,}\d+\b)"
+)
+DUPLICATED_UPPER_WORD_RE = re.compile(r"^\b([A-ZÁÉÍÓÚÑÜ]{2,})\s+\1\b")
 KNOWN_DOC_EXTENSIONS = {".md", ".markdown", ".pdf", ".docx", ".doc", ".txt", ".csv", ".pptx", ".xlsx", ".html", ".htm"}
 
 MAX_SECTION_PATH_LENGTH = 160
@@ -30,6 +35,27 @@ SECTION_PREFIX_TEMPLATE = "[Sección: {section}]\n"
 DOC_AND_SECTION_PREFIX_TEMPLATE = "[Documento: {doc} | Sección: {section}]\n"
 DOC_ONLY_PREFIX_TEMPLATE = "[Documento: {doc}]\n"
 _MINOR_HEADING_KEYWORDS = {"tema", "sección", "seccion"}
+_GENERIC_SINGLE_WORD_BADGES = {
+    "online",
+    "presencial",
+    "semipresencial",
+    "hibrido",
+    "híbrido",
+    "eude",
+    "experiencia",
+    "ranking",
+    "rankings",
+    "top",
+    "business",
+    "school",
+    "live",
+    "new",
+    "nuevo",
+    "portada",
+    "espana",
+    "españa",
+    "madrid",
+}
 
 
 @dataclass(frozen=True)
@@ -45,6 +71,7 @@ class _RawSegment:
     page: int | None
     section: str | None
     module_root: str | None = None
+    is_explicit_md: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +82,7 @@ class _StructuredBlock:
     is_heading: bool
     heading_level: int | None = None
     module_root: str | None = None
+    is_explicit_md: bool = False
 
 
 def _clean_heading_title(raw: str) -> str:
@@ -62,13 +90,48 @@ def _clean_heading_title(raw: str) -> str:
     bold_match = BOLD_LINE_RE.match(cleaned)
     if bold_match:
         cleaned = (bold_match.group(1) or bold_match.group(2) or "").strip()
+    cleaned = INLINE_BOLD_RE.sub(lambda m: (m.group(1) or m.group(2) or "").strip(), cleaned)
+    cleaned = cleaned.strip("*_")
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t-")
     return cleaned
 
 
+def _is_noise_heading(title: str, *, explicit_md: bool = False) -> bool:
+    """Rejects PDF->MD OCR junk, bare numbers, and generic badge stamps from becoming section headings.
+
+    Preserves legitimate headings and valid alphanumeric codes (ARTÍCULO 5, ANEXO 1, ISO 9001, RVOE 20252202).
+    """
+    if not title or len(title) > 130:
+        return True
+    alpha_words = ALPHA_WORD_RE.findall(title)
+    if not alpha_words:
+        return True
+    if OCR_GLUED_DIGIT_RE.search(title):
+        return True
+    if DUPLICATED_UPPER_WORD_RE.match(title):
+        return True
+
+    tokens = title.split()
+    letters = [ch for ch in title if ch.isalpha()]
+    is_all_caps = bool(letters) and (sum(1 for ch in letters if ch.isupper()) / len(letters)) >= 0.85
+
+    if len(tokens) == 1:
+        lower_tok = tokens[0].lower()
+        if lower_tok in _GENERIC_SINGLE_WORD_BADGES:
+            return True
+        # Short single-word ALL-CAPS acronyms/stamps (e.g. EUDE, OCDE, KPI, FSO, MBA) are never parent sections.
+        if is_all_caps and len(letters) <= 5:
+            return True
+        # Reject single-word non-Markdown headings completely (explicit Markdown like "###### Docente" is kept).
+        if not explicit_md:
+            return True
+
+    return False
+
+
 def _is_all_caps_major(candidate: str) -> bool:
     """True for standalone ALL-CAPS module titles (with optional numeric prefix) without matching short acronyms."""
-    if len(candidate) > 120 or MULTI_LEVEL_PREFIX_RE.match(candidate):
+    if len(candidate) > 120 or MULTI_LEVEL_PREFIX_RE.match(candidate) or _is_noise_heading(candidate):
         return False
     letters = [ch for ch in candidate if ch.isalpha()]
     alpha_words = ALPHA_WORD_RE.findall(candidate)
@@ -80,15 +143,15 @@ def _is_all_caps_major(candidate: str) -> bool:
 
 def _is_explicit_major_module(candidate: str) -> bool:
     match = MODULE_HEADING_RE.match(candidate)
-    if not match or len(candidate) > 130:
+    if not match or len(candidate) > 130 or _is_noise_heading(candidate, explicit_md=True):
         return False
     return match.group(1).lower() not in _MINOR_HEADING_KEYWORDS
 
 
-def _detect_heading(line: str) -> tuple[int, str, bool] | None:
+def _detect_heading(line: str) -> tuple[int, str, bool, bool] | None:
     """Detects Markdown, module, ALL-CAPS (including numeric prefixes), bold, and multi-level numbered headings.
 
-    Returns (level, title, is_major_module) or None.
+    Returns (level, title, is_major_module, is_explicit_md) or None.
     """
     stripped = line.strip()
     if not stripped:
@@ -97,10 +160,10 @@ def _detect_heading(line: str) -> tuple[int, str, bool] | None:
     md_match = HEADING_RE.match(stripped)
     if md_match:
         title = _clean_heading_title(md_match.group(2))
-        if title:
+        if title and not _is_noise_heading(title, explicit_md=True):
             raw_level = len(md_match.group(1))
             is_major = raw_level <= 2 and (_is_explicit_major_module(title) or _is_all_caps_major(title))
-            return raw_level, title, is_major
+            return raw_level, title, is_major, True
         return None
 
     # Exclude tables, list items, blockquotes, URLs, fences, and very long lines.
@@ -113,7 +176,7 @@ def _detect_heading(line: str) -> tuple[int, str, bool] | None:
     bold_match = BOLD_LINE_RE.match(stripped)
     is_bold_line = bold_match is not None
     candidate = _clean_heading_title(stripped)
-    if not candidate or candidate.endswith((",", ";", "?", "!")):
+    if not candidate or candidate.endswith((",", ";", "?", "!")) or _is_noise_heading(candidate, explicit_md=False):
         return None
 
     # Sentences normally end with a period; headings rarely do.
@@ -126,7 +189,7 @@ def _detect_heading(line: str) -> tuple[int, str, bool] | None:
         keyword = module_match.group(1).lower()
         is_major = keyword not in _MINOR_HEADING_KEYWORDS
         level = 2 if is_major else 3
-        return level, candidate, is_major
+        return level, candidate, is_major, False
 
     # 2. ALL-CAPS standalone headings (e.g. "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA").
     # Guard against short acronyms like OCDE, PYMES, EBITDA, KPI by requiring >= 10 letters and >= 2 words.
@@ -136,12 +199,12 @@ def _detect_heading(line: str) -> tuple[int, str, bool] | None:
         uppercase_ratio = sum(1 for ch in letters if ch.isupper()) / len(letters)
         if uppercase_ratio >= 0.85:
             is_sub = bool(MULTI_LEVEL_PREFIX_RE.match(candidate))
-            return (3 if is_sub else 2), candidate, (not is_sub)
+            return (3 if is_sub else 2), candidate, (not is_sub), False
 
     # 3. Bold standalone lines (e.g. "**1. Financiación bancaria**", "**Requisitos generales**").
     if is_bold_line and len(letters) >= 6 and len(candidate) <= 110 and not candidate.endswith(":"):
         level = 4 if MULTI_LEVEL_PREFIX_RE.match(candidate) else 3
-        return level, candidate, False
+        return level, candidate, False, False
 
     # 4. Multi-level numbered subsection headings (e.g. "5.1 Financiación bancaria", "2.3.1 Liquidez").
     sub_match = SUBSECTION_NUMBERED_RE.match(candidate)
@@ -149,7 +212,7 @@ def _detect_heading(line: str) -> tuple[int, str, bool] | None:
         prefix = sub_match.group(1)
         depth = prefix.count(".")
         level = min(6, 2 + depth)
-        return level, candidate, False
+        return level, candidate, False, False
 
     return None
 
@@ -297,13 +360,23 @@ class CreateDocumentEmbeddings:
             return self._chunk_size
         return max(120, self._chunk_size - len(prefix))
 
+    @staticmethod
+    def _is_numbered_module_subtopic(section: str | None) -> bool:
+        if not section:
+            return False
+        leaf = section.split(" > ")[-1].strip()
+        return bool(NUMBERED_SUBTOPIC_RE.match(leaf) and not MULTI_LEVEL_PREFIX_RE.match(leaf))
+
     def _merge_micro_segments(
         self,
         raw_segments: list[_RawSegment],
         *,
         document_label: str | None,
     ) -> list[_RawSegment]:
-        """Merges consecutive short segments belonging to the same module or exact section within MAX_CHUNK_SIZE."""
+        """Merges consecutive short segments belonging to the same exact section or numbered subtopics of a module.
+
+        Never merges or overwrites independent explicit Markdown headings (e.g. Datos Clave, Docente, 2.3., 3.3.).
+        """
         if len(raw_segments) <= 1:
             return raw_segments
 
@@ -316,17 +389,18 @@ class CreateDocumentEmbeddings:
             prev = merged[-1]
             same_page = prev.page == seg.page
             same_exact_section = prev.section is not None and prev.section == seg.section
-            same_module_family = (
+            same_module_subtopic = (
                 prev.module_root is not None
                 and seg.module_root is not None
                 and prev.module_root == seg.module_root
+                and self._is_numbered_module_subtopic(seg.section)
             )
             short_enough_to_merge = (
                 len(prev.body) < MICRO_CHUNK_MERGE_THRESHOLD
                 or len(seg.body) < MICRO_CHUNK_MERGE_THRESHOLD
             )
 
-            if same_page and (same_exact_section or (same_module_family and short_enough_to_merge)):
+            if same_page and (same_exact_section or (same_module_subtopic and short_enough_to_merge)):
                 target_section = prev.section if same_exact_section else prev.module_root
                 body_limit = self._effective_body_limit(target_section, document_label)
                 candidate_body = f"{prev.body}\n\n{seg.body}".strip()
@@ -336,6 +410,7 @@ class CreateDocumentEmbeddings:
                         page=prev.page,
                         section=target_section,
                         module_root=prev.module_root,
+                        is_explicit_md=prev.is_explicit_md,
                     )
                     continue
 
@@ -357,11 +432,13 @@ class CreateDocumentEmbeddings:
         current_page: int | None = None
         current_section: str | None = None
         current_module_root: str | None = None
+        current_is_explicit_md = False
         current_has_body = False
         current_heading_level: int | None = None
 
         def flush() -> None:
-            nonlocal current_parts, current_len, current_has_body, current_heading_level, current_module_root
+            nonlocal current_parts, current_len, current_has_body, current_heading_level
+            nonlocal current_module_root, current_is_explicit_md
             if not current_parts:
                 return
             joined = "\n\n".join(current_parts).strip()
@@ -372,6 +449,7 @@ class CreateDocumentEmbeddings:
                         page=current_page,
                         section=current_section,
                         module_root=current_module_root,
+                        is_explicit_md=current_is_explicit_md,
                     )
                 )
                 if len(raw_segments) > MAX_DOCUMENT_CHUNKS:
@@ -381,6 +459,7 @@ class CreateDocumentEmbeddings:
             current_has_body = False
             current_heading_level = None
             current_module_root = None
+            current_is_explicit_md = False
 
         for block in blocks:
             block_text = block.text
@@ -412,12 +491,14 @@ class CreateDocumentEmbeddings:
                 current_page = page
                 current_section = section
                 current_module_root = block.module_root
+                current_is_explicit_md = block.is_explicit_md
                 current_heading_level = block.heading_level if is_heading else None
             elif is_heading and section:
                 # Child heading immediately following a parent heading with no body in between:
                 # keep them glued together and update the chunk's section to the refined path.
                 current_section = section
                 current_module_root = block.module_root
+                current_is_explicit_md = block.is_explicit_md
                 current_heading_level = block.heading_level
 
             body_limit = self._effective_body_limit(current_section, document_label)
@@ -428,6 +509,7 @@ class CreateDocumentEmbeddings:
                 current_page = page
                 current_section = section
                 current_module_root = block.module_root
+                current_is_explicit_md = block.is_explicit_md
                 current_heading_level = block.heading_level if is_heading else None
                 piece_limit = self._effective_body_limit(section, document_label)
                 for piece in self._split_oversized_block(block_text, max_size=piece_limit):
@@ -437,6 +519,7 @@ class CreateDocumentEmbeddings:
                             page=page,
                             section=section,
                             module_root=block.module_root,
+                            is_explicit_md=block.is_explicit_md,
                         )
                     )
                     if len(raw_segments) > MAX_DOCUMENT_CHUNKS:
@@ -450,6 +533,7 @@ class CreateDocumentEmbeddings:
                 current_page = page
                 current_section = section
                 current_module_root = block.module_root
+                current_is_explicit_md = block.is_explicit_md
                 current_heading_level = block.heading_level if is_heading else None
                 next_limit = self._effective_body_limit(current_section, document_label)
                 if prev_tail and len(prev_tail) + 2 + len(block_text) <= next_limit:
@@ -532,10 +616,16 @@ class CreateDocumentEmbeddings:
                     active_page = int(page_match.group(1))
                     continue
 
+                # Drop pure numeric Markdown heading artifacts (e.g. "# 0") without ever dropping lines with codes.
+                md_probe = HEADING_RE.match(stripped)
+                if md_probe and not ALPHA_WORD_RE.search(_clean_heading_title(md_probe.group(2))):
+                    flush_paragraph()
+                    continue
+
                 detected = _detect_heading(stripped)
                 if detected is not None:
                     flush_paragraph()
-                    level, title, is_major = detected
+                    level, title, is_major, is_explicit_md = detected
                     # Major module titles (e.g. ALL-CAPS "5 FINANCIACIÓN ALTERNATIVA...") take precedence over
                     # numbered Markdown "## 1. ..." subtopics so subtopics always nest as children of the module.
                     has_major_parent_at_l2 = any(lvl == 2 and maj for lvl, _, maj in heading_stack)
@@ -547,14 +637,16 @@ class CreateDocumentEmbeddings:
                     heading_stack.append((level, title, is_major))
                     active_section = _format_section_path(heading_stack)
                     active_module_root = _current_module_root(heading_stack)
+                    heading_text = f"{'#' * len(md_probe.group(1))} {title}" if md_probe else stripped
                     blocks.append(
                         _StructuredBlock(
-                            text=stripped,
+                            text=heading_text,
                             page=active_page,
                             section=active_section,
                             is_heading=True,
                             heading_level=level,
                             module_root=active_module_root,
+                            is_explicit_md=is_explicit_md,
                         )
                     )
                     continue

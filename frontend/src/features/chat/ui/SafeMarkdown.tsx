@@ -441,30 +441,55 @@ export function SafeMarkdown({
       continue;
     }
 
-    // Unordered list (attaches trailing standalone citation lines cleanly to previous bullet)
-    if (UNORDERED_ITEM_RE.test(line)) {
-      const bulletTexts: string[] = [];
+    // Unordered list (supports indented nested sub-bullets and trailing standalone citation lines)
+    const firstUnordered = UNORDERED_ITEM_RE.exec(line);
+    if (firstUnordered) {
+      const baseIndent = firstUnordered[1].length;
+      const parsedBullets: Array<{ lead: string; subBullets: string[] }> = [];
       while (i < lines.length) {
         const bulletMatch = UNORDERED_ITEM_RE.exec(lines[i]);
         if (bulletMatch) {
-          bulletTexts.push(bulletMatch[2].trim());
+          const indent = bulletMatch[1].length;
+          const text = bulletMatch[2].trim();
+          if (parsedBullets.length > 0 && indent > baseIndent) {
+            parsedBullets[parsedBullets.length - 1].subBullets.push(text);
+          } else {
+            parsedBullets.push({ lead: text, subBullets: [] });
+          }
           i += 1;
           continue;
         }
         const currTrimmed = lines[i].trim();
-        if (bulletTexts.length > 0 && CITATION_ONLY_LINE_RE.test(currTrimmed)) {
-          bulletTexts[bulletTexts.length - 1] =
-            `${bulletTexts[bulletTexts.length - 1]} ${currTrimmed}`;
+        if (
+          parsedBullets.length > 0 &&
+          CITATION_ONLY_LINE_RE.test(currTrimmed)
+        ) {
+          const last = parsedBullets[parsedBullets.length - 1];
+          if (last.subBullets.length > 0) {
+            last.subBullets[last.subBullets.length - 1] =
+              `${last.subBullets[last.subBullets.length - 1]} ${currTrimmed}`;
+          } else {
+            last.lead = `${last.lead} ${currTrimmed}`;
+          }
           i += 1;
           continue;
         }
         break;
       }
       blocks.push(
-        <ul key={`ul-${blockKey++}`} className="md-list">
-          {bulletTexts.map((itemText, idx) => (
+        <ul key={`ul-${blockKey++}`} className="md-list md-list--unordered">
+          {parsedBullets.map((item, idx) => (
             <li key={`li-${blockKey++}-${idx}`}>
-              {renderInlineMarkdown(itemText, inlineOpts)}
+              <span>{renderInlineMarkdown(item.lead, inlineOpts)}</span>
+              {item.subBullets.length > 0 && (
+                <ul className="md-sublist">
+                  {item.subBullets.map((sub, sIdx) => (
+                    <li key={`usub-${sIdx}`}>
+                      {renderInlineMarkdown(sub, inlineOpts)}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ul>,

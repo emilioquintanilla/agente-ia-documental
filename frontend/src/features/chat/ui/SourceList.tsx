@@ -59,7 +59,12 @@ export function SourceList({
                 <span className="source-badge-meta">Pág. {page}</span>
               )}
               {section !== null && (
-                <span className="source-badge-meta">{section}</span>
+                <span
+                  className="source-badge-meta source-badge-meta--section"
+                  title={section}
+                >
+                  {section}
+                </span>
               )}
               {relevance !== null && (
                 <strong className="source-badge-score">{relevance}</strong>
