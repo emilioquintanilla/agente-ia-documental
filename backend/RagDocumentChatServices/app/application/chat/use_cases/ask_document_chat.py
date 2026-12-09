@@ -48,6 +48,7 @@ MAX_EXPANDED_CONTEXT_CHARS = 14_400
 MAX_COMPARATIVE_CONTEXT_CHUNKS = 14
 MAX_COMPARATIVE_CONTEXT_CHARS = 15_000
 MAX_COMPARATIVE_DOCS = 4
+MAX_MULTITOPIC_SUBQUERIES = 4
 MAX_CATALOG_DOCUMENTS = 50
 CATALOG_OVERVIEW_DOC_LIMIT = 6
 MAX_NEIGHBOR_SEEDS = 3
@@ -345,6 +346,116 @@ def _extract_leading_major_number(segment: str) -> str | None:
 
 def _is_specific_section_query(question: str) -> bool:
     return bool(_SPECIFIC_SECTION_QUERY_RE.search(_normalize_ascii(question)))
+
+
+_TOPIC_CLAUSE_INTRO_RE = re.compile(
+    r"\b(?:sobre|acerca\s+de|respecto\s+(?:a|de)|en\s+relaci[oó]n\s+con)\s+(.+)$",
+    re.IGNORECASE,
+)
+_LEADING_REQUEST_VERB_RE = re.compile(
+    r"^(?:[¿?¡!\s]*(?:qu[eé]\s+(?:indica|dice|establece|incluye|se[nñ]ala|contiene)|"
+    r"cu[aá]les\s+son|dame|dime|explica(?:me)?|detalla(?:me)?|indica(?:me)?|resume(?:me)?)\s+)+",
+    re.IGNORECASE,
+)
+_LEADING_SUBTOPIC_DET_RE = re.compile(
+    r"^(?:sus|su|el|la|los|las|un|una|unos|unas|del|de\s+la|de\s+los|de\s+las|de|al|sobre)\s+",
+    re.IGNORECASE,
+)
+_TRAILING_PREPOSITION_RE = re.compile(r"\s+(?:del|de\s+la|de\s+los|de\s+las|de|en|para|sobre)$", re.IGNORECASE)
+_MULTI_COMMA_SPLIT_RE = re.compile(r"\s*[,;]\s*(?:y\s+|e\s+)?|\s+(?:y|e)\s+", re.IGNORECASE)
+_TWO_PART_CONJ_RE = re.compile(r"\s+(?:y|e)\s+", re.IGNORECASE)
+
+
+def _strip_document_title_from_text(text: str, filename: str | None) -> str:
+    """Removes the matched document title/stem from text (accent-insensitive) before splitting subtopics."""
+    if not text or not filename:
+        return text
+    stem = re.sub(r"\.[a-z0-9]{1,5}$", "", filename.strip(), flags=re.IGNORECASE)
+    stem_words = [w for w in re.split(r"[\s\-_]+", _normalize_ascii(stem)) if w]
+    if len(stem_words) < 2:
+        return text
+
+    # Build a word-token sequence with original character spans so accent-insensitive removal preserves clean text.
+    word_spans = [(m.start(), m.end(), _normalize_ascii(m.group(0))) for m in re.finditer(r"[^\s¿?¡!,;:.()\"']+", text)]
+    if not word_spans:
+        return text
+
+    words_norm = [w for _, _, w in word_spans]
+    n = len(stem_words)
+    for start_idx in range(len(words_norm) - n + 1):
+        if words_norm[start_idx : start_idx + n] == stem_words:
+            cut_start = word_spans[start_idx][0]
+            cut_end = word_spans[start_idx + n - 1][1]
+            return f"{text[:cut_start]} {text[cut_end:]}".strip()
+
+    # Partial contiguous title match (e.g. "Finanzas y Mercados Financieros" when user omits "Máster en").
+    min_match = min(len(stem_words), 3)
+    for window in range(len(stem_words) - 1, min_match - 1, -1):
+        for offset in range(len(stem_words) - window + 1):
+            sub = stem_words[offset : offset + window]
+            for start_idx in range(len(words_norm) - window + 1):
+                if words_norm[start_idx : start_idx + window] == sub:
+                    cut_start = word_spans[start_idx][0]
+                    cut_end = word_spans[start_idx + window - 1][1]
+                    return f"{text[:cut_start]} {text[cut_end:]}".strip()
+    return text
+
+
+def _clean_subtopic_phrase(raw: str) -> str:
+    cleaned = raw.strip(" ¿?¡!.,;:()\"'\t\n")
+    prev = None
+    while cleaned and cleaned != prev:
+        prev = cleaned
+        cleaned = _LEADING_SUBTOPIC_DET_RE.sub("", cleaned).strip(" ¿?¡!.,;:()\"'\t\n")
+    cleaned = _TRAILING_PREPOSITION_RE.sub("", cleaned).strip(" ¿?¡!.,;:()\"'\t\n")
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def _extract_multitopic_subqueries(question: str, target_filename: str | None = None) -> list[str]:
+    """Deterministically extracts 2..4 independent subtopics from a compound single-document query.
+
+    Never splits single-module/section queries (e.g. 'módulo FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA')
+    and strips the detected document title before inspecting conjunctions.
+    """
+    if not question or _is_specific_section_query(question):
+        return []
+
+    stripped = _strip_document_title_from_text(question.strip(), target_filename)
+    stripped = stripped.strip(" ¿?¡!.\t\n")
+    if not stripped:
+        return []
+
+    intro_match = _TOPIC_CLAUSE_INTRO_RE.search(stripped)
+    has_explicit_intro = intro_match is not None
+    clause = intro_match.group(1).strip() if intro_match else _LEADING_REQUEST_VERB_RE.sub("", stripped).strip()
+    clause = _TRAILING_PREPOSITION_RE.sub("", clause).strip(" ¿?¡!.\t\n")
+    if not clause:
+        return []
+
+    has_list_punct = "," in clause or ";" in clause
+    if has_list_punct:
+        raw_parts = _MULTI_COMMA_SPLIT_RE.split(clause)
+    elif has_explicit_intro and _TWO_PART_CONJ_RE.search(clause):
+        raw_parts = _TWO_PART_CONJ_RE.split(clause)
+        # For a 2-part 'sobre X y Y' split without commas, require both sides to be substantive phrases (>=6 chars).
+        if len(raw_parts) != 2 or any(len(_clean_subtopic_phrase(part)) < 6 for part in raw_parts):
+            return []
+    else:
+        return []
+
+    subtopics: list[str] = []
+    seen_norm: set[str] = set()
+    for part in raw_parts:
+        cleaned = _clean_subtopic_phrase(part)
+        norm = _normalize_ascii(cleaned)
+        if len(cleaned) < 4 or not _token_set(norm) or norm in seen_norm:
+            continue
+        seen_norm.add(norm)
+        subtopics.append(cleaned)
+        if len(subtopics) >= MAX_MULTITOPIC_SUBQUERIES:
+            break
+
+    return subtopics if len(subtopics) >= 2 else []
 
 
 def _matches_specific_section_seed(question: str, top_seed) -> bool:
@@ -1049,6 +1160,197 @@ class AskDocumentChat:
         ]
         return trimmed, catalog_names
 
+    def _resolve_single_target_document(
+        self,
+        question: str,
+        document_ids: list[str] | None,
+        relevant_initial: list,
+    ) -> tuple[str, str] | None:
+        """Resolves a single unambiguous target document (pinned chip or strong title match) for multi-topic lookup."""
+        unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        if len(unique_selected) >= 2:
+            return None
+
+        known_docs: dict[str, str] = {}
+        lister = getattr(self._search_similar_chunks, "list_authorized_documents", None)
+        if callable(lister):
+            for doc_id, fname in lister(limit=MAX_CATALOG_DOCUMENTS):
+                known_docs[doc_id] = fname or ""
+        for item in relevant_initial:
+            if item.document_id not in known_docs or not known_docs[item.document_id]:
+                known_docs[item.document_id] = item.filename or ""
+
+        if len(unique_selected) == 1:
+            target_id = unique_selected[0]
+            return target_id, known_docs.get(target_id, "")
+
+        if not known_docs:
+            return None
+
+        # Never collapse an explicitly plural / multi-document global query to a single document.
+        q_norm = _normalize_ascii(question)
+        if re.search(
+            r"\b(?:los|las|estos|estas|todos\s+los|todas\s+las|ambos|ambas)\s+"
+            r"(?:documentos|manuales|archivos|programas|masters?|maestrias)\b",
+            q_norm,
+        ):
+            return None
+
+        q_tokens = {tok for tok in _token_set(q_norm) if tok not in _TITLE_STOPWORDS}
+        scored: list[tuple[float, int, str, str]] = []
+        for doc_id, fname in known_docs.items():
+            if not fname:
+                continue
+            f_tokens = {
+                tok
+                for tok in _token_set(re.sub(r"\.[a-z0-9]{1,5}$", "", fname, flags=re.IGNORECASE))
+                if tok not in _TITLE_STOPWORDS
+            }
+            matched_count = len(q_tokens & f_tokens)
+            # Require at least 2 matching title tokens in global scope so a 1-word generic filename
+            # (e.g. "finanzas.md") cannot hijack a cross-document topic question.
+            if matched_count < 2:
+                continue
+            scored.append((_title_overlap_score(question, fname), matched_count, doc_id, fname))
+
+        scored.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+        if not scored or scored[0][0] < 0.50:
+            return None
+        if len(scored) >= 2 and (scored[0][0] - scored[1][0]) < 0.15:
+            return None
+        return scored[0][2], scored[0][3]
+
+    def _prepare_multitopic_context(
+        self,
+        question: str,
+        document_ids: list[str] | None,
+        relevant_initial: list,
+    ) -> list | None:
+        """Executes CPU-batched subtopic retrieval on a single target document within conservative Groq limits."""
+        target = self._resolve_single_target_document(question, document_ids, relevant_initial)
+        if target is None:
+            return None
+        target_doc_id, target_filename = target
+
+        subtopics = _extract_multitopic_subqueries(question, target_filename)
+        if len(subtopics) < 2:
+            return None
+
+        batch_executor = getattr(self._search_similar_chunks, "execute_batch", None)
+        if callable(batch_executor):
+            raw_per_topic = batch_executor(subtopics, document_ids=[target_doc_id], per_query_limit=3)
+        else:
+            raw_per_topic = [
+                self._search_similar_chunks.execute(subtopic, document_ids=[target_doc_id])
+                for subtopic in subtopics
+            ]
+
+        target_initial = [item for item in relevant_initial if item.document_id == target_doc_id]
+        base_score = (
+            max(_cosine_of(item) for item in target_initial)
+            if target_initial
+            else max((_cosine_of(item) for item in relevant_initial), default=self._min_similarity_score)
+        )
+
+        key_fact_cache: list | None = None
+
+        def load_key_facts() -> list:
+            nonlocal key_fact_cache
+            if key_fact_cache is not None:
+                return key_fact_cache
+            collected: list = []
+            seen_idx: set[int] = set()
+            kf_fetcher = getattr(self._search_similar_chunks, "get_key_fact_chunks", None)
+            if callable(kf_fetcher):
+                for item in kf_fetcher(document_ids=[target_doc_id], limit_per_document=6):
+                    if item.chunk_index not in seen_idx and not _is_low_substance_chunk(item):
+                        seen_idx.add(item.chunk_index)
+                        collected.append(item)
+            ctx_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
+            if callable(ctx_fetcher) and not collected:
+                for item in ctx_fetcher(document_ids=[target_doc_id], limit_per_document=36):
+                    if item.chunk_index not in seen_idx and not _is_low_substance_chunk(item):
+                        seen_idx.add(item.chunk_index)
+                        collected.append(item)
+            collected.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
+            key_fact_cache = collected
+            return key_fact_cache
+
+        per_topic_candidates: list[list] = []
+        matched_topics = 0
+        for subtopic, raw_hits in zip(subtopics, raw_per_topic, strict=False):
+            filtered = self._filter_relevant_results(raw_hits, mode="qa")
+            filtered = [item for item in filtered if item.document_id == target_doc_id]
+            filtered.sort(key=_rank_priority, reverse=True)
+            substantive = [item for item in filtered if not _is_low_substance_chunk(item)]
+            fallback = [item for item in filtered if _is_low_substance_chunk(item)]
+            candidates = [*substantive, *fallback]
+
+            sub_norm = _normalize_ascii(subtopic)
+            wants_key_facts = any(sig in sub_norm for sig in KEY_FACT_SECTION_SIGNALS)
+            if wants_key_facts and not any(_key_fact_bonus(item) >= 1.5 for item in substantive):
+                key_facts = [item for item in load_key_facts() if _key_fact_bonus(item) >= 1.5]
+                if key_facts:
+                    top_kf = replace(
+                        key_facts[0],
+                        score=round(max(self._min_similarity_score, base_score - 0.02), 4),
+                        metadata={**(key_facts[0].metadata or {}), "retrieval_channel": "key_facts"},
+                    )
+                    candidates = [top_kf, *[c for c in candidates if c.chunk_index != top_kf.chunk_index]]
+
+            if candidates:
+                matched_topics += 1
+            per_topic_candidates.append(candidates)
+
+        if matched_topics < 2:
+            return None
+
+        max_chunks = min(MAX_EXPANDED_CONTEXT_CHUNKS, MAX_CONTEXT_CHUNKS)
+        final_items: list = []
+        seen_chunk_ids: set[str] = set()
+        seen_positions: set[tuple[str, int]] = set()
+        total_chars = 0
+
+        def try_add(item) -> bool:
+            nonlocal total_chars
+            pos = (item.document_id, item.chunk_index)
+            if item.chunk_id in seen_chunk_ids or pos in seen_positions:
+                return False
+            chunk_len = min(len(item.content or ""), MAX_CONTEXT_CHUNK_LENGTH)
+            if final_items and (len(final_items) >= max_chunks or total_chars + chunk_len > MAX_EXPANDED_CONTEXT_CHARS):
+                return False
+            seen_chunk_ids.add(item.chunk_id)
+            seen_positions.add(pos)
+            final_items.append(item)
+            total_chars += chunk_len
+            return True
+
+        # Round-robin across all subtopics so every requested aspect is represented within budget.
+        cursors = [0] * len(per_topic_candidates)
+        while len(final_items) < max_chunks:
+            progressed = False
+            for idx, pool in enumerate(per_topic_candidates):
+                while cursors[idx] < len(pool):
+                    candidate = pool[cursors[idx]]
+                    cursors[idx] += 1
+                    if try_add(candidate):
+                        progressed = True
+                        break
+                if len(final_items) >= max_chunks:
+                    break
+            if not progressed:
+                break
+
+        # Top up with any remaining substantive initial hits on the same document if budget remains.
+        for item in sorted(target_initial, key=_rank_priority, reverse=True):
+            if len(final_items) >= max_chunks:
+                break
+            if not _is_low_substance_chunk(item):
+                try_add(item)
+
+        final_items.sort(key=lambda item: item.chunk_index)
+        return final_items
+
     def _prepare_context_and_mode(
         self,
         question: str,
@@ -1082,6 +1384,17 @@ class AskDocumentChat:
                         for result in comparative[:MAX_CONTEXT_CHUNKS]
                     ]
                     return trimmed, "comparative", None
+            multitopic = self._prepare_multitopic_context(
+                question,
+                document_ids=document_ids,
+                relevant_initial=results,
+            )
+            if multitopic:
+                trimmed = [
+                    replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
+                    for result in multitopic[:MAX_CONTEXT_CHUNKS]
+                ]
+                return trimmed, "qa", None
             seeds = self._balance_results_by_document(results, document_ids=document_ids, question=question)
             results = self._expand_neighbor_chunks(seeds, question=question)
         trimmed = [

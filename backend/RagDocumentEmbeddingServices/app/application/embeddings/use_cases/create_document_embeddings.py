@@ -22,6 +22,10 @@ MULTI_LEVEL_PREFIX_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*\.?\s+")
 ALPHA_WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÑÜáéíóúñü]+")
 SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+")
 INLINE_BOLD_RE = re.compile(r"(?:\*\*([^*\n]+?)\*\*|__([^_\n]+?)__)")
+RESIDUAL_HTML_TAG_RE = re.compile(
+    r"</?(?:sup|sub|span|b|strong|i|em|u|small|mark|br|font|p|div)\b[^>]*>",
+    re.IGNORECASE,
+)
 OCR_GLUED_DIGIT_RE = re.compile(
     r"(?:\b\d+[A-ZÁÉÍÓÚÑÜ]{3,}\b|\b(?!(?:ISO|IFRS|NIIF|UNE|RFC|RVOE)\d)[A-ZÁÉÍÓÚÑÜ]{3,}\d+\b)"
 )
@@ -86,7 +90,7 @@ class _StructuredBlock:
 
 
 def _clean_heading_title(raw: str) -> str:
-    cleaned = raw.strip()
+    cleaned = RESIDUAL_HTML_TAG_RE.sub(" ", raw).strip()
     bold_match = BOLD_LINE_RE.match(cleaned)
     if bold_match:
         cleaned = (bold_match.group(1) or bold_match.group(2) or "").strip()
@@ -637,7 +641,11 @@ class CreateDocumentEmbeddings:
                     heading_stack.append((level, title, is_major))
                     active_section = _format_section_path(heading_stack)
                     active_module_root = _current_module_root(heading_stack)
-                    heading_text = f"{'#' * len(md_probe.group(1))} {title}" if md_probe else stripped
+                    heading_text = (
+                        f"{'#' * len(md_probe.group(1))} {title}"
+                        if md_probe
+                        else (title if RESIDUAL_HTML_TAG_RE.search(stripped) else stripped)
+                    )
                     blocks.append(
                         _StructuredBlock(
                             text=heading_text,

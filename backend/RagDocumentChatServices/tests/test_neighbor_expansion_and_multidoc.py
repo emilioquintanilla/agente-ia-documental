@@ -561,3 +561,110 @@ def test_focused_module_query_prunes_tangential_other_modules_while_general_quer
     assert general_docs == {"doc-fin", "doc-mercados"}
     assert any(s.document_id == "doc-fin" and s.chunk_index == 80 for s in general.sources)
 
+
+def test_multitopic_splitter_strips_document_title_and_never_splits_single_module_with_y():
+    from app.application.chat.use_cases.ask_document_chat import _extract_multitopic_subqueries
+
+    # Compound query naming a document whose own title contains "y":
+    q1 = "¿Qué indica el Máster en Finanzas y Mercados Financieros sobre sus datos clave, el campus virtual y el perfil docente?"
+    assert _extract_multitopic_subqueries(q1, "Máster en Finanzas y Mercados Financieros.md") == [
+        "datos clave",
+        "campus virtual",
+        "perfil docente",
+    ]
+
+    # Document title placed at the end (no "sobre"):
+    q2 = "Dame los datos clave, el campus virtual y el perfil docente del Máster en Finanzas y Mercados Financieros"
+    assert _extract_multitopic_subqueries(q2, "Máster en Finanzas y Mercados Financieros.md") == [
+        "datos clave",
+        "campus virtual",
+        "perfil docente",
+    ]
+
+    # Single module containing "y" in its title MUST NOT split:
+    q_module = "Dame los temas del módulo FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA"
+    assert _extract_multitopic_subqueries(q_module, "Finanzas-y-Dirección-Financiera.md") == []
+
+    # Capped at 4 subtopics maximum:
+    q_many = "¿Qué indica sobre datos clave, campus virtual, perfil docente, metodología y titulación?"
+    assert len(_extract_multitopic_subqueries(q_many, "Manual.md")) == 4
+
+
+def test_multitopic_single_doc_query_batches_embeddings_and_recovers_all_requested_subtopics():
+    class _BatchEmbeddingProvider:
+        def __init__(self) -> None:
+            self.batch_calls: list[list[str]] = []
+
+        def embed_text(self, text: str) -> list[float]:
+            return [1.0] + [0.0] * 383
+
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            self.batch_calls.append(list(texts))
+            return [[1.0] + [0.0] * 383 for _ in texts]
+
+    class _TopicAwareRepo(_FakeVectorRepo):
+        def __init__(self, all_chunks, authorized_docs, key_fact_chunks):
+            super().__init__(all_chunks, all_chunks)
+            self._authorized_docs = authorized_docs
+            self._key_fact_chunks = key_fact_chunks
+
+        def list_authorized_documents(self, limit=50):
+            return self._authorized_docs[:limit]
+
+        def get_key_fact_chunks(self, document_ids, limit_per_document=6):
+            allowed = set(document_ids)
+            return [c for c in self._key_fact_chunks if c.document_id in allowed][:limit_per_document]
+
+        def search_similar(self, query_vector, limit, min_score=0.0, document_ids=None, query_text=None):
+            q = (query_text or "").lower()
+            pool = self._all_chunks
+            if document_ids:
+                allowed = set(document_ids)
+                pool = [c for c in pool if c.document_id in allowed]
+            # Simulate full compound query skewing purely toward campus virtual,
+            # while focused subtopic queries hit their respective sections.
+            if "sobre sus datos clave" in q:
+                return [c for c in pool if "campus" in c.content.lower()][:limit]
+            if "datos clave" in q:
+                return [c for c in pool if "datos clave" in c.content.lower()][:limit]
+            if "campus" in q:
+                return [c for c in pool if "campus" in c.content.lower()][:limit]
+            if "docente" in q:
+                return [c for c in pool if "docente" in c.content.lower()][:limit]
+            return pool[:limit]
+
+    c_campus = _chunk("doc-mercados", 14, "Campus Virtual EUDE: plataforma online 24/7 con casos prácticos y sesiones en vivo.", 0.86, "Campus Virtual", "Máster en Finanzas y Mercados Financieros.md")
+    c_datos = _chunk("doc-mercados", 25, "Datos Clave: Modalidad ONLINE. Comienzo: Octubre 2026. Duración: 12 meses, 60 ECTS, RVOE 20252202.", 0.83, "Datos Clave", "Máster en Finanzas y Mercados Financieros.md")
+    c_docente = _chunk("doc-mercados", 50, "Perfil Docente: claustro formado por directivos financieros y gestores de fondos en activo.", 0.81, "Docente", "Máster en Finanzas y Mercados Financieros.md")
+    c_other = _chunk("doc-ia", 10, "Campus virtual de IA aplicada a datos.", 0.70, "Campus", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md")
+
+    embedder = _BatchEmbeddingProvider()
+    repo = _TopicAwareRepo(
+        all_chunks=[c_campus, c_datos, c_docente, c_other],
+        authorized_docs=[
+            ("doc-mercados", "Máster en Finanzas y Mercados Financieros.md"),
+            ("doc-ia", "Máster-en-IA-Financiera-y-Análisis-de-Datos.md"),
+        ],
+        key_fact_chunks=[c_datos],
+    )
+    search = SearchSimilarChunks(embedder, repo, limit=5, min_score=0.35)
+    llm = _FakeLLMProvider()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    answer = chat.execute(
+        "¿Qué indica el Máster en Finanzas y Mercados Financieros sobre sus datos clave, el campus virtual y el perfil docente?",
+        document_ids=[],
+    )
+    assert answer.provider_status == "ok"
+    # Subtopics embedded in ONE single CPU batch call!
+    assert embedder.batch_calls == [["datos clave", "campus virtual", "perfil docente"]]
+
+    returned_indices = [s.chunk_index for s in answer.sources]
+    assert {s.document_id for s in answer.sources} == {"doc-mercados"}
+    assert 14 in returned_indices  # Campus Virtual
+    assert 25 in returned_indices  # Datos Clave
+    assert 50 in returned_indices  # Perfil Docente
+    assert len(answer.sources) <= MAX_EXPANDED_CONTEXT_CHUNKS
+    assert sum(len(s.content) for s in answer.sources) <= MAX_EXPANDED_CONTEXT_CHARS
+
+

@@ -60,6 +60,37 @@ class SearchSimilarChunks:
             query_text=question,
         )
 
+    def execute_batch(
+        self,
+        queries: list[str],
+        document_ids: list[str] | None = None,
+        per_query_limit: int = 3,
+    ) -> list[list[SearchResult]]:
+        """Embeds multiple subtopic queries in a single CPU batch and searches each within authorized scope."""
+        cleaned_queries = [q.strip() for q in queries if isinstance(q, str) and q.strip()]
+        if not cleaned_queries:
+            return []
+
+        unique_doc_ids = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        batch_embedder = getattr(self._embedding_provider, "embed_batch", None)
+        if callable(batch_embedder):
+            vectors = batch_embedder(cleaned_queries)
+        else:
+            vectors = [self._embedding_provider.embed_text(q) for q in cleaned_queries]
+
+        limit = max(1, per_query_limit)
+        grouped_results: list[list[SearchResult]] = []
+        for query_text, query_vector in zip(cleaned_queries, vectors, strict=False):
+            hits = self._vector_repository.search_similar(
+                query_vector=query_vector,
+                limit=limit,
+                min_score=self._min_score,
+                document_ids=unique_doc_ids or None,
+                query_text=query_text,
+            )
+            grouped_results.append(hits)
+        return grouped_results
+
     def get_document_context(
         self,
         document_ids: list[str],
