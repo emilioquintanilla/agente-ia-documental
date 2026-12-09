@@ -17,7 +17,7 @@ _SPECIAL_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 
-COMPARATIVE_MIN_COMPLETION_TOKENS = 3200
+COMPARATIVE_MIN_COMPLETION_TOKENS = 3800
 MAX_SAFE_COMPLETION_TOKENS = 4096
 
 
@@ -191,6 +191,8 @@ class GroqLLMProvider:
             "suposiciones externas. "
             "FORMATO Y CITAS: ubica las citas [Fuente N] agrupadas al final de cada oración, viñeta o celda "
             "(nunca interrumpiendo mitad de frase y nunca coloques una cita sola en una línea aparte entre ítems de lista). "
+            "Si varias viñetas consecutivas de un mismo bloque provienen del mismo fragmento, coloca [Fuente N] una sola vez "
+            "en el título del bloque o al cierre del conjunto en lugar de repetir la misma cita en cada viñeta. "
             "Cuando presentes temarios, módulos, procedimientos o listas con bloques principales y subtemas, utiliza una "
             "lista numerada consecutiva real (1., 2., 3., 4.) para los bloques principales y subviñetas indentadas "
             "con guion (`  - `) para los subtemas, sin aplanar toda la jerarquía a viñetas simples. "
@@ -207,10 +209,10 @@ class GroqLLMProvider:
             )
         if mode == "comparative":
             return (
-                f"{base} Para comparativas o fichas técnicas de varios documentos, consolida los datos clave y las "
-                "diferencias en UNA sola tabla comparativa limpia (sin repetir la misma información en dos tablas redundantes) "
-                "seguida de un resumen breve con las diferencias principales. Completa todas las filas con los datos disponibles "
-                "y marca «No especificado en la documentación» cuando un dato no aparezca, agrupando citas [Fuente N] al final de cada celda."
+                f"{base} Para comparativas o fichas técnicas de varios documentos, COMIENZA DIRECTAMENTE con UNA sola "
+                "tabla comparativa completa —PROHIBIDO redactar fichas, resúmenes o listas previas por documento antes "
+                "de la tabla— y ciérrala con un resumen breve de 3 a 5 diferencias clave. Usa valores concisos en todas "
+                "las filas, escribe «No especificado» en celdas sin dato y agrupa citas [Fuente N] al final de cada celda."
             )
         if mode == "catalog":
             return (

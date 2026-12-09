@@ -120,11 +120,15 @@ def test_comparative_mode_applies_safe_3200_token_floor_and_catalog_block_stays_
         "index": 0, "finish_reason": "stop",
         "message": {"role": "assistant", "content": "Tabla consolidada [Fuente 1]."},
     }])))
-    # Provider fixture has max_tokens=80; comparative mode must lift max_completion_tokens to >= 3200.
+    # Provider fixture has max_tokens=80; comparative mode must lift max_completion_tokens to >= 3800.
     provider.answer_with_context("Compara ambos documentos", CONTEXT, mode="comparative")
     comp_payload = json.loads(requests[0].content)
-    assert comp_payload["max_completion_tokens"] == 3200
-    assert "UNA sola tabla comparativa" in comp_payload["messages"][0]["content"]
+    assert comp_payload["max_completion_tokens"] == 3800
+    comp_sys = comp_payload["messages"][0]["content"]
+    assert "COMIENZA DIRECTAMENTE con UNA sola tabla comparativa completa" in comp_sys
+    assert "PROHIBIDO redactar fichas" in comp_sys
+    assert "No especificado" in comp_sys
+    assert "coloca [Fuente N] una sola vez" in comp_sys
 
     # Catalog mode renders <document_catalog> separately from numbered <document_context>.
     provider.answer_with_context(
@@ -140,5 +144,5 @@ def test_comparative_mode_applies_safe_3200_token_floor_and_catalog_block_stays_
     assert "- Master-IA.md" in user_msg
     assert user_msg.index("<document_catalog>") < user_msg.index("<document_context>")
     assert "[Fuente 2]" not in user_msg
-    assert "lista numerada consecutiva real (1., 2., 3., 4.)" in comp_payload["messages"][0]["content"]
-    assert "subviñetas indentadas" in comp_payload["messages"][0]["content"]
+    assert "lista numerada consecutiva real (1., 2., 3., 4.)" in comp_sys
+    assert "subviñetas indentadas" in comp_sys

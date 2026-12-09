@@ -260,3 +260,34 @@ def test_ocr_noise_headings_do_not_hijack_explicit_markdown_sections_and_preserv
     assert docente.metadata["section"] == "Docente"
 
 
+def test_residual_html_tags_stripped_from_headings_without_touching_math_symbols():
+    repo = _RecordingRepository()
+    creator = CreateDocumentEmbeddings(_RecordingProvider(), repo, chunk_size=1200, chunk_overlap=160, embedding_model="e5")
+    text = (
+        "# 18 EUDE Business School\n\n"
+        "## 3/</sup> Metodología y Campus Virtual\n\n"
+        "Plataforma digital interactiva disponible 24/7 con sesiones grabadas.\n\n"
+        "### <sup>1</sup> <span class=\"hdr\">Requisitos</span> de <sub>Admisión</sub>\n\n"
+        "Titulación universitaria oficial y experiencia profesional acreditada.\n\n"
+        "## Compras > 500 USD y margen < 10%\n\n"
+        "Toda compra > 500 USD con margen < 10% requiere aprobación de dirección financiera."
+    )
+    chunks = creator.execute("doc-html-headings", text, metadata={"filename": "Guia.md"})
+
+    sections = [c.metadata.get("section", "") for c in chunks if c.metadata]
+    assert all("</sup>" not in s and "<sup>" not in s and "<span" not in s and "<sub>" not in s for s in sections)
+
+    campus = next(c for c in chunks if "Plataforma digital" in c.content)
+    assert campus.metadata["section"] == "18 EUDE Business School > 3/ Metodología y Campus Virtual"
+    assert "</sup>" not in campus.content
+
+    req = next(c for c in chunks if "Titulación universitaria" in c.content)
+    assert req.metadata["section"] == "18 EUDE Business School > 3/ Metodología y Campus Virtual > 1 Requisitos de Admisión"
+
+    math_sec = next(c for c in chunks if "aprobación de dirección" in c.content)
+    assert math_sec.metadata["section"] == "18 EUDE Business School > Compras > 500 USD y margen < 10%"
+    assert "compra > 500 USD" in math_sec.content
+    assert "margen < 10%" in math_sec.content
+
+
+
