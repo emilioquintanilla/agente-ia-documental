@@ -52,7 +52,7 @@ MAX_MULTITOPIC_SUBQUERIES = 4
 MAX_CATALOG_DOCUMENTS = 50
 CATALOG_OVERVIEW_DOC_LIMIT = 6
 MAX_NEIGHBOR_SEEDS = 3
-GLOBAL_DIVERSITY_SCORE_GAP = 0.15
+GLOBAL_DIVERSITY_SCORE_GAP = 0.22
 LOW_SUBSTANCE_BODY_MIN_CHARS = 110
 LOW_SUBSTANCE_RANK_PENALTY = 0.25
 
@@ -60,13 +60,12 @@ CATALOG_KEYWORDS = (
     "que documentos",
     "que manuales",
     "que archivos",
-    "que programas",
-    "que master",
-    "que maestria",
-    "de que master",
-    "de que maestria",
-    "de que programas",
+    "que fuentes",
     "de que documentos",
+    "de que manuales",
+    "de que archivos",
+    "sobre que tienes informacion",
+    "de que tienes informacion",
     "tienes informacion",
     "documentos cargados",
     "documentos disponibles",
@@ -79,6 +78,7 @@ CATALOG_KEYWORDS = (
     "inventario documental",
     "que tienes cargado",
     "que hay cargado",
+    "que hay en la biblioteca",
 )
 
 COMPARE_KEYWORDS = (
@@ -96,92 +96,39 @@ COMPARE_KEYWORDS = (
     "ambos documentos",
     "entre los documentos",
     "cuadro comparativo",
+    "cuadro resumen",
+    "en un cuadro",
+    "un cuadro",
     "tabla comparativa",
+    "matriz",
 )
-SHEET_OVERVIEW_KEYWORDS = (
-    "ficha tecnica",
-    "fichas tecnicas",
-    "ficha de cada",
-    "ficha de los",
-    "cada master",
-    "cada programa",
-    "cada documento",
-    "cada manual",
-    "cada archivo",
-    "cada uno",
-    "resumen de cada",
-    "detalla cada",
-    "ambos master",
-    "ambos programas",
-)
-KEY_FACT_SIGNALS = (
-    "datos clave",
-    "ficha",
-    "modalidad",
-    "duracion",
-    "comienzo",
-    "fecha de inicio",
-    "fechas",
-    "titulacion",
-    "requisitos",
-    "condiciones",
-    "dirigido a",
-    "objetivos",
-    "metodologia",
-    "creditos",
-    "ects",
-    "rvoe",
-    "horas",
-    "meses",
-    "plazo",
-    "plazos",
-    "monto",
-    "montos",
-    "precio",
-    "costo",
-    "importe",
-    "plan de estudios",
-    "estructura del programa",
-)
-KEY_FACT_SECTION_SIGNALS = (
-    "datos clave",
-    "ficha",
-    "requisitos",
-    "condiciones",
-    "duracion",
-    "modalidad",
-    "titulacion",
-    "creditos",
-    "plazos",
-    "montos",
-)
-PROMOTIONAL_FILLER_SIGNALS = (
-    "quienes somos",
-    "sobre nosotros",
-    "nuestra historia",
-    "nuestros pilares",
-    "pilares",
-    "testimonios",
-    "opiniones de alumnos",
-    "por que elegirnos",
-    "porque elegirnos",
-    "bienvenido a eude",
-    "experiencia eude",
-    "ranking internacional",
-    "top ranking",
-    "fso ranking",
-    "fsoranking",
-)
-_HARD_DATA_NUMERIC_RE = re.compile(
-    r"\b(?:\d+\s*(?:meses|horas|creditos|ects|semanas|dias|anos|modulos|cuotas)|rvoe\s*\d+)\b",
+
+_MULTI_DOC_EVALUATION_RE = re.compile(
+    r"(?:\b(?:elegir|escoger|seleccionar|optar|descartar)\b"
+    r"|\bcu[aá]l(?:es)?\s+(?:cumple|cumplen|conviene|convienen|recomiendas|se\s+ajusta|se\s+adapta|"
+    r"es\s+mejor|son\s+mejores|opci[oó]n|opciones|alternativa|alternativas|documento|archivo|manual)\b"
+    r"|\b(?:mejor|mejores|qu[eé])\s+(?:opci[oó]n|opciones|alternativa|alternativas)\b"
+    r"|\bcumple(?:n)?\s+(?:con|los|las|estos|estas|dichos|dichas)\b"
+    r"|\bbajo\s+(?:[\w]+\s+){0,3}(?:requisitos?|criterios?|condiciones?|restricciones?)\b"
+    r"|\b(?:cada|ambos|ambas|todos\s+los|todas\s+las)\s+(?:uno|una|documento|documentos|archivo|archivos|"
+    r"manual|manuales|opci[oó]n|opciones|alternativa|alternativas|fuente|fuentes)\b"
+    r"|\b(?:resumen|detalle|datos|condiciones|requisitos)\s+de\s+cada\b)",
     re.IGNORECASE,
 )
+
+_KV_LINE_RE = re.compile(r"^[ \t\-*•]*[\wÁÉÍÓÚÑÜáéíóúñü /()]{2,40}:[ \t]+\S+", re.MULTILINE)
+_TABLE_ROW_RE = re.compile(r"^\|(?![ \t|:\-]+$)[^|\n]+\|[^|\n]*", re.MULTILINE)
+_STRUCTURED_LIST_LINE_RE = re.compile(r"^[ \t]*(?:\d+(?:\.\d+)*[.)]|[-*•])[ \t]+\S+", re.MULTILINE)
+_QUANTITATIVE_TOKEN_RE = re.compile(
+    r"(?:[$€£]\s*\d+(?:[.,]\d+)*|\b\d+(?:[.,:/-]\d+)*\s*%?|\b[A-Z]{2,}-\d+(?:-\d+)*\b)"
+)
+
 _SPECIFIC_SECTION_QUERY_RE = re.compile(
-    r"\b(?:modulo|capitulo|articulo|seccion|unidad|bloque|anexo|apartado|temas?\s+del|temario\s+del|contenido\s+del)\b",
+    r"\b(?:modulo|capitulo|articulo|seccion|unidad|bloque|anexo|apartado|clausula|temas?\s+del|contenido\s+del)\b",
     re.IGNORECASE,
 )
 _QUERY_SECTION_NUM_RE = re.compile(
-    r"\b(?:modulo|capitulo|articulo|seccion|unidad|bloque|anexo|apartado)\s+(\d+(?:\.\d+)*)\b",
+    r"\b(?:modulo|capitulo|articulo|seccion|unidad|bloque|anexo|apartado|clausula)\s+(\d+(?:\.\d+)*)\b",
     re.IGNORECASE,
 )
 _LEADING_MAJOR_NUM_RE = re.compile(r"^(?:(?:m[oó]dulo|cap[ií]tulo|unidad|bloque|parte|art[ií]culo|anexo)\s+)?(\d+)\b", re.IGNORECASE)
@@ -189,14 +136,15 @@ _MULTI_LEVEL_SECTION_NUM_RE = re.compile(r"^(\d+)\.\d+(?:\.\d+)*\.?\s+")
 _SECTION_QUERY_STOPWORDS = {
     "de", "del", "la", "las", "el", "los", "y", "en", "con", "por", "para", "un", "una", "unos", "unas",
     "dame", "dime", "indica", "indicame", "explica", "explicame", "detalla", "detallame", "lista", "enumera",
-    "cuales", "cual", "son", "que", "tiene", "contiene", "incluye", "temas", "tema", "temario", "contenido",
+    "cuales", "cual", "son", "que", "tiene", "contiene", "incluye", "temas", "tema", "contenido", "clausula",
     "contenidos", "subtemas", "modulo", "capitulo", "articulo", "seccion", "unidad", "bloque", "anexo", "apartado",
 }
 _TITLE_STOPWORDS = {
     "de", "del", "la", "las", "el", "los", "y", "en", "con", "por", "para", "un", "una", "unos", "unas",
-    "sobre", "entre", "cada", "todos", "todas", "ambos", "ambas", "ficha", "tecnica", "fichas", "tecnicas",
+    "sobre", "entre", "cada", "todos", "todas", "ambos", "ambas", "tabla", "matriz", "cuadro", "resumen",
     "compara", "comparar", "comparativa", "comparativo", "diferencia", "diferencias", "detalla", "detallame",
-    "realizar", "hacer", "haz", "hazme", "dame", "cuales", "son", "documento", "documentos", "archivo", "archivos",
+    "realizar", "hacer", "haz", "hazme", "dame", "cuales", "cual", "son", "documento", "documentos", "archivo",
+    "archivos", "manual", "manuales", "opcion", "opciones", "alternativa", "alternativas", "elegir", "cumple", "cumplen",
 }
 _MAJOR_MODULE_RE = re.compile(
     r"^(?:m[oó]dulo|cap[ií]tulo|unidad|bloque|parte)\b",
@@ -205,7 +153,7 @@ _MAJOR_MODULE_RE = re.compile(
 _NUMBERED_SUBSECTION_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
 _CONTEXT_HEADER_PREFIX_RE = re.compile(r"^\[(?:Documento|Sección):[^\]]*\]\s*\n?")
 _TOC_TITLE_RE = re.compile(
-    r"^(?:#{1,6}\s*)?(?:\d{1,2}\s*[/.)]\s*)?(?:[ií]ndice(?:\s+general)?|tabla\s+de\s+contenidos?|contenidos?|sumario|programa)\s*$",
+    r"^(?:#{1,6}\s*)?(?:\d{1,2}\s*[/.)]\s*)?(?:[ií]ndice(?:\s+general)?|tabla\s+de\s+contenidos?|contenidos?|sumario)\s*$",
     re.IGNORECASE,
 )
 _TOC_LINE_RE = re.compile(r"^(?:(?:\d{1,2}\s*/\s*\S.+)|(?:.+\.{3,}\s*\d{1,3}\s*))$")
@@ -232,6 +180,10 @@ def _strip_context_prefix(content: str) -> str:
 
 def _token_set(text: str) -> set[str]:
     return set(_TOKEN_RE.findall(_normalize_ascii(text)))
+
+
+def _query_content_tokens(question: str) -> set[str]:
+    return {tok for tok in _token_set(question) if tok not in _TITLE_STOPWORDS and tok not in _SECTION_QUERY_STOPWORDS}
 
 
 def _is_low_substance_chunk(result) -> bool:
@@ -263,7 +215,11 @@ def _is_low_substance_chunk(result) -> bool:
         if (toc_line_count / len(lines)) >= 0.70:
             return True
 
-    # 2. Empty slide/cover divider (<110 useful chars after excluding heading lines and repeated title/filename).
+    # 2. Compact structured blocks (>=2 key:value lines or >=2 Markdown table rows) are substantive even when concise.
+    if len(_KV_LINE_RE.findall(body)) >= 2 or len(_TABLE_ROW_RE.findall(body)) >= 2:
+        return False
+
+    # 3. Empty slide/cover divider (<110 useful chars after excluding heading lines and repeated title/filename).
     raw_filename = str(result.filename or meta.get("filename") or "")
     title_tokens = _token_set(re.sub(r"\.[a-z0-9]{1,5}$", "", raw_filename, flags=re.IGNORECASE)) | _token_set(section_leaf)
 
@@ -280,10 +236,39 @@ def _is_low_substance_chunk(result) -> bool:
     return len(useful_text) < LOW_SUBSTANCE_BODY_MIN_CHARS and len(body) < 220
 
 
+def _structural_fact_density(result, query_tokens: set[str] | None = None) -> float:
+    """Evaluates chunk utility domain-agnostically using structural signals (key:value, tables, lists, numbers) and query overlap."""
+    if _is_low_substance_chunk(result):
+        return -1.0
+    raw_body = _strip_context_prefix(result.content or "")
+    kv_hits = min(4, len(_KV_LINE_RE.findall(raw_body)))
+    table_hits = min(4, len(_TABLE_ROW_RE.findall(raw_body)))
+    list_hits = min(4, len(_STRUCTURED_LIST_LINE_RE.findall(raw_body)))
+    quant_hits = min(5, len(_QUANTITATIVE_TOKEN_RE.findall(raw_body)))
+
+    q_overlap = 0.0
+    if query_tokens:
+        chunk_tokens = _token_set(f"{(result.metadata or {}).get('section') or ''} {raw_body}")
+        q_overlap = len(chunk_tokens & query_tokens) / max(1, len(query_tokens))
+
+    length_bonus = 0.20 if len(raw_body) >= 180 else 0.0
+    return (
+        kv_hits * 0.75
+        + table_hits * 0.65
+        + list_hits * 0.30
+        + quant_hits * 0.45
+        + q_overlap * 1.5
+        + length_bonus
+    )
+
+
 def _rank_priority(result) -> float:
-    """Sorting score that penalizes empty dividers/general TOCs while keeping cosine scores untouched."""
+    """Sorting score that penalizes empty dividers/TOCs and uses structural density as a light tie-breaker."""
     base = _cosine_of(result)
-    return base - (LOW_SUBSTANCE_RANK_PENALTY if _is_low_substance_chunk(result) else 0.0)
+    if _is_low_substance_chunk(result):
+        return base - LOW_SUBSTANCE_RANK_PENALTY
+    tie_breaker = min(0.04, max(0.0, _structural_fact_density(result)) * 0.01)
+    return base + tie_breaker
 
 
 def _title_overlap_score(question: str, filename: str) -> float:
@@ -292,37 +277,6 @@ def _title_overlap_score(question: str, filename: str) -> float:
     if not q_tokens or not f_tokens:
         return 0.0
     return len(q_tokens & f_tokens) / max(1, min(len(q_tokens), len(f_tokens)))
-
-
-def _is_promotional_filler_chunk(result) -> bool:
-    """True only for institutional/promotional pages (e.g. ¿Quiénes somos?, Experiencia, Historia) lacking hard facts."""
-    section_norm = _normalize_ascii(str((result.metadata or {}).get("section") or ""))
-    body_norm = _normalize_ascii(_strip_context_prefix(result.content or ""))
-    opening_norm = f"{section_norm} {body_norm[:320]}"
-    if not any(signal in opening_norm for signal in PROMOTIONAL_FILLER_SIGNALS):
-        return False
-    # Never penalize a chunk that actually provides structured hard data (duration, credits, RVOE, Datos Clave).
-    if any(sec_sig in section_norm for sec_sig in KEY_FACT_SECTION_SIGNALS):
-        return False
-    if _HARD_DATA_NUMERIC_RE.search(body_norm):
-        return False
-    hard_hits = sum(1 for signal in KEY_FACT_SIGNALS if signal in body_norm)
-    return hard_hits < 2
-
-
-def _key_fact_bonus(result) -> float:
-    """Scores substantive chunks that contain technical-sheet / hard-data facts (Datos Clave, requisitos, plazos)."""
-    if _is_low_substance_chunk(result):
-        return -1.0
-    section_norm = _normalize_ascii(str((result.metadata or {}).get("section") or ""))
-    body_norm = _normalize_ascii(_strip_context_prefix(result.content or ""))
-    combined = f"{section_norm} {body_norm}"
-    section_bonus = 2.0 if any(signal in section_norm for signal in KEY_FACT_SECTION_SIGNALS) else 0.0
-    signal_hits = sum(1 for signal in KEY_FACT_SIGNALS if signal in combined)
-    numeric_hits = min(3, len(_HARD_DATA_NUMERIC_RE.findall(body_norm)))
-    length_bonus = 0.25 if len(_strip_context_prefix(result.content or "")) >= 220 else 0.0
-    promo_penalty = 1.25 if _is_promotional_filler_chunk(result) else 0.0
-    return section_bonus + signal_hits * 0.5 + numeric_hits * 0.8 + length_bonus - promo_penalty
 
 
 def _section_parts(section: str | None) -> list[str]:
@@ -388,7 +342,7 @@ def _strip_document_title_from_text(text: str, filename: str | None) -> str:
             cut_end = word_spans[start_idx + n - 1][1]
             return f"{text[:cut_start]} {text[cut_end:]}".strip()
 
-    # Partial contiguous title match (e.g. "Finanzas y Mercados Financieros" when user omits "Máster en").
+    # Partial contiguous title match (e.g. "Operaciones y Control General" when user omits a leading prefix).
     min_match = min(len(stem_words), 3)
     for window in range(len(stem_words) - 1, min_match - 1, -1):
         for offset in range(len(stem_words) - window + 1):
@@ -412,9 +366,9 @@ def _clean_subtopic_phrase(raw: str) -> str:
 
 
 def _extract_multitopic_subqueries(question: str, target_filename: str | None = None) -> list[str]:
-    """Deterministically extracts 2..4 independent subtopics from a compound single-document query.
+    """Deterministically extracts 2..4 independent subtopics from a compound query.
 
-    Never splits single-module/section queries (e.g. 'módulo FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA')
+    Never splits single-module/section queries (e.g. 'sección OPERACIONES GENERALES Y CONTROL INTERNO')
     and strips the detected document title before inspecting conjunctions.
     """
     if not question or _is_specific_section_query(question):
@@ -428,6 +382,11 @@ def _extract_multitopic_subqueries(question: str, target_filename: str | None = 
     intro_match = _TOPIC_CLAUSE_INTRO_RE.search(stripped)
     has_explicit_intro = intro_match is not None
     clause = intro_match.group(1).strip() if intro_match else _LEADING_REQUEST_VERB_RE.sub("", stripped).strip()
+    if not has_explicit_intro and ":" in clause:
+        after_colon = clause.split(":", 1)[1].strip()
+        after_colon = re.sub(r"\.\s*¿[^?]*\??$", "", after_colon).strip(" ¿?¡!.\t\n")
+        if "," in after_colon or ";" in after_colon:
+            clause = after_colon
     clause = _TRAILING_PREPOSITION_RE.sub("", clause).strip(" ¿?¡!.\t\n")
     if not clause:
         return []
@@ -652,7 +611,7 @@ class AskDocumentChat:
         if len(ordered_doc_ids) <= 1:
             return prioritized[:seed_limit]
 
-        is_comparison = self._is_comparison_request(question)
+        is_multi_eval = self._is_multi_doc_evaluation_request(question)
 
         if len(unique_selected) >= 2:
             # Explicit multi-document selection: round-robin across documents that actually had relevant hits.
@@ -674,20 +633,26 @@ class AskDocumentChat:
                     break
             return balanced
 
-        # Global scope ("Todos los documentos"): prevent a single long document from taking all slots when
-        # other documents also have competitive relevant hits (or when the user asks to compare).
+        # Global scope ("Todos los documentos"): if the question explicitly names a single document, respect its lead;
+        # otherwise apply default multi-document diversity across all competitive relevant documents.
+        if not is_multi_eval and self._resolve_single_target_document(question, document_ids, relevant_results) is not None:
+            return prioritized[:seed_limit]
+
         best_global_score = max(_cosine_of(hit) for hit in grouped[ordered_doc_ids[0]])
         competitive_docs = [
             doc_id
             for doc_id in ordered_doc_ids
-            if is_comparison or max(_cosine_of(hit) for hit in grouped[doc_id]) >= best_global_score - GLOBAL_DIVERSITY_SCORE_GAP
+            if is_multi_eval or max(_cosine_of(hit) for hit in grouped[doc_id]) >= best_global_score - GLOBAL_DIVERSITY_SCORE_GAP
         ]
         if len(competitive_docs) <= 1:
             return prioritized[:seed_limit]
 
         base = min(seed_limit, DEFAULT_SEED_LIMIT)
-        target = max(6, base) if is_comparison else base
-        max_per_doc = 3 if not is_comparison else max(2, target // len(competitive_docs) + 1)
+        if seed_limit < DEFAULT_SEED_LIMIT:
+            target = seed_limit
+        else:
+            target = min(MAX_CONTEXT_CHUNKS, max(base, min(len(competitive_docs) * 2, MAX_MULTIDOC_SEEDS)))
+        max_per_doc = max(2, (target + len(competitive_docs) - 1) // len(competitive_docs))
         balanced = []
         counts = {doc_id: 0 for doc_id in ordered_doc_ids}
         cursor = {doc_id: 0 for doc_id in ordered_doc_ids}
@@ -722,7 +687,7 @@ class AskDocumentChat:
         document_ids: list[str] | None,
         relevant_initial: list,
     ) -> list[str]:
-        """Selects 2..4 relevant target documents for comparative/technical-sheet queries (scalable for >4 docs)."""
+        """Selects 2..4 relevant target documents for comparative/evaluation queries (scalable for >4 docs)."""
         unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
 
         best_score_by_doc: dict[str, float] = {}
@@ -768,12 +733,14 @@ class AskDocumentChat:
         document_ids: list[str] | None,
         relevant_initial: list,
     ) -> list | None:
-        """Builds balanced 4-5 substantive chunks/doc context within conservative Groq budget (<=14 chunks / <=15k chars)."""
+        """Builds balanced 3-5 substantive chunks/doc context within conservative Groq budget (<=14 chunks / <=15k chars)."""
         target_doc_ids = self._select_comparative_target_docs(question, document_ids, relevant_initial)
         if len(target_doc_ids) < 2:
             return None
 
-        # Fetch per-document semantic+FTS hits and apply MIN_SIMILARITY_SCORE gate per document.
+        query_tokens = _query_content_tokens(question)
+
+        # Single-SQL per-document semantic+FTS lookup (via ROW_NUMBER() OVER (PARTITION BY document_id)).
         try:
             per_doc_search = self._search_similar_chunks.execute(
                 question,
@@ -784,8 +751,17 @@ class AskDocumentChat:
             per_doc_search = self._search_similar_chunks.execute(question, document_ids=target_doc_ids)
         per_doc_relevant = self._filter_relevant_results(per_doc_search, mode="qa")
 
+        # Multi-criterion decision queries (e.g. 2-4 strict requirements): single batched embedding pass across target docs.
+        subtopic_relevant: list = []
+        subtopics = _extract_multitopic_subqueries(question)
+        if len(subtopics) >= 2:
+            batch_executor = getattr(self._search_similar_chunks, "execute_batch", None)
+            if callable(batch_executor):
+                for sub_hits in batch_executor(subtopics, document_ids=target_doc_ids, per_query_limit=3):
+                    subtopic_relevant.extend(self._filter_relevant_results(sub_hits, mode="qa"))
+
         grouped: dict[str, list] = {}
-        for item in [*per_doc_relevant, *relevant_initial]:
+        for item in [*per_doc_relevant, *subtopic_relevant, *relevant_initial]:
             if item.document_id in target_doc_ids:
                 grouped.setdefault(item.document_id, []).append(item)
 
@@ -795,9 +771,23 @@ class AskDocumentChat:
             return None
 
         per_doc_quota = max(3, min(5, MAX_COMPARATIVE_CONTEXT_CHUNKS // len(active_docs)))
-        is_sheet_overview = self._is_sheet_overview_request(question)
         doc_context_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
-        key_fact_fetcher = getattr(self._search_similar_chunks, "get_key_fact_chunks", None)
+        structured_fetcher = getattr(self._search_similar_chunks, "get_structured_chunks", None)
+
+        # Zero N+1: batch-fetch initial document scans and structured chunks across all active_docs in single calls.
+        ctx_by_doc: dict[str, list] = {}
+        if callable(doc_context_fetcher):
+            for item in doc_context_fetcher(document_ids=active_docs, limit_per_document=36):
+                ctx_by_doc.setdefault(item.document_id, []).append(item)
+
+        struct_by_doc: dict[str, list] = {}
+        if callable(structured_fetcher):
+            try:
+                struct_items = structured_fetcher(document_ids=active_docs, limit_per_document=6, query_text=question)
+            except TypeError:
+                struct_items = structured_fetcher(document_ids=active_docs, limit_per_document=6)
+            for item in struct_items:
+                struct_by_doc.setdefault(item.document_id, []).append(item)
 
         per_doc_candidates: dict[str, list] = {}
         for doc_id in active_docs:
@@ -812,27 +802,27 @@ class AskDocumentChat:
             extra_pool: list = []
             extra_seen: set[int] = set(seen_pos)
 
-            # 1. Widen initial document scan to 36 chunks so Datos Clave / Ficha sections around chunk 25+ are reached.
-            if callable(doc_context_fetcher):
-                for item in doc_context_fetcher(document_ids=[doc_id], limit_per_document=36):
-                    if item.chunk_index not in extra_seen and not _is_low_substance_chunk(item):
-                        extra_seen.add(item.chunk_index)
-                        extra_pool.append(item)
+            # 1. Initial 36-chunk scan per document (batched outside loop).
+            for item in ctx_by_doc.get(doc_id, []):
+                if item.chunk_index not in extra_seen and not _is_low_substance_chunk(item):
+                    extra_seen.add(item.chunk_index)
+                    extra_pool.append(item)
 
-            # 2. Scalable fallback for very long documents (>36 chunks): lightweight SQL/FTS lookup under _apply_access_filter.
-            if callable(key_fact_fetcher):
-                for item in key_fact_fetcher(document_ids=[doc_id], limit_per_document=6):
-                    if item.chunk_index not in extra_seen and not _is_low_substance_chunk(item):
-                        extra_seen.add(item.chunk_index)
-                        extra_pool.append(item)
+            # 2. Scalable structural SQL/FTS fallback for long documents (>36 chunks, batched outside loop).
+            for item in struct_by_doc.get(doc_id, []):
+                if item.chunk_index not in extra_seen and not _is_low_substance_chunk(item):
+                    extra_seen.add(item.chunk_index)
+                    extra_pool.append(item)
 
-            extra_pool.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
-            substantive_non_promo = sum(
-                1 for item in deduped if not _is_low_substance_chunk(item) and not _is_promotional_filler_chunk(item)
+            extra_pool.sort(
+                key=lambda item: (_structural_fact_density(item, query_tokens), -item.chunk_index),
+                reverse=True,
             )
-            needed_overview = max(2 if is_sheet_overview else 1, per_doc_quota - substantive_non_promo)
+            substantive_count = sum(1 for item in deduped if not _is_low_substance_chunk(item))
+            dense_count = sum(1 for item in deduped if _structural_fact_density(item, query_tokens) >= 1.5)
+            needed_overview = max(2 if dense_count == 0 else 1, per_doc_quota - substantive_count)
             for extra in extra_pool[: max(needed_overview, 2)]:
-                if _key_fact_bonus(extra) < 1.0 and substantive_non_promo >= per_doc_quota:
+                if _structural_fact_density(extra, query_tokens) < 1.0 and substantive_count >= per_doc_quota:
                     continue
                 seen_pos.add(extra.chunk_index)
                 deduped.append(
@@ -843,26 +833,24 @@ class AskDocumentChat:
                     )
                 )
 
-            # Partition candidates: reserve 1-2 guaranteed slots for structured hard-data chunks ahead of promotional filler.
+            # Reserve 1-2 slots per document for structurally dense factual chunks (key:value, tables, quantitative specs)
+            # so generic narrative paragraphs never crowd out hard specifications.
             non_low = [item for item in deduped if not _is_low_substance_chunk(item)]
             low_fallback = [item for item in deduped if _is_low_substance_chunk(item)]
-            factual = [item for item in non_low if not _is_promotional_filler_chunk(item)]
-            promotional = [item for item in non_low if _is_promotional_filler_chunk(item)]
 
-            hard_data_ranked = sorted(
-                [item for item in factual if _key_fact_bonus(item) >= 1.5],
-                key=lambda item: (_key_fact_bonus(item), _cosine_of(item), -item.chunk_index),
+            dense_ranked = sorted(
+                [item for item in non_low if _structural_fact_density(item, query_tokens) >= 1.5],
+                key=lambda item: (_structural_fact_density(item, query_tokens), _cosine_of(item), -item.chunk_index),
                 reverse=True,
             )
-            reserved_slots = min(2 if is_sheet_overview else 1, max(1, per_doc_quota - 1))
+            reserved_slots = min(2, max(1, per_doc_quota - 1))
             selected: list = []
             selected_positions: set[int] = set()
-            for item in hard_data_ranked[:reserved_slots]:
+            for item in dense_ranked[:reserved_slots]:
                 selected.append(item)
                 selected_positions.add(item.chunk_index)
 
-            factual_ranked = sorted(factual, key=_rank_priority, reverse=True)
-            for pool in (factual_ranked, sorted(promotional, key=_rank_priority, reverse=True), low_fallback):
+            for pool in (sorted(non_low, key=_rank_priority, reverse=True), low_fallback):
                 for item in pool:
                     if len(selected) >= per_doc_quota:
                         break
@@ -1131,10 +1119,15 @@ class AskDocumentChat:
 
         if len(catalog_docs) <= CATALOG_OVERVIEW_DOC_LIMIT and callable(doc_context_fetcher):
             per_doc_take = 2 if len(catalog_docs) <= 4 else 1
+            all_doc_ids = [doc_id for doc_id, _ in catalog_docs]
+            batched_chunks = doc_context_fetcher(document_ids=all_doc_ids, limit_per_document=10)
+            by_doc: dict[str, list] = {}
+            for item in batched_chunks:
+                by_doc.setdefault(item.document_id, []).append(item)
             for doc_id, _ in catalog_docs:
-                raw_chunks = doc_context_fetcher(document_ids=[doc_id], limit_per_document=10)
+                raw_chunks = by_doc.get(doc_id, [])
                 substantive = [item for item in raw_chunks if not _is_low_substance_chunk(item)]
-                substantive.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
+                substantive.sort(key=lambda item: (_structural_fact_density(item), -item.chunk_index), reverse=True)
                 pool = substantive if substantive else raw_chunks
                 for picked in pool[:per_doc_take]:
                     try_add(picked)
@@ -1147,8 +1140,13 @@ class AskDocumentChat:
             for hit in sorted(hits, key=_rank_priority, reverse=True)[:6]:
                 try_add(hit)
             if not results and callable(doc_context_fetcher):
-                for doc_id, _ in catalog_docs[:CATALOG_OVERVIEW_DOC_LIMIT]:
-                    raw_chunks = doc_context_fetcher(document_ids=[doc_id], limit_per_document=6)
+                top_doc_ids = [doc_id for doc_id, _ in catalog_docs[:CATALOG_OVERVIEW_DOC_LIMIT]]
+                batched_chunks = doc_context_fetcher(document_ids=top_doc_ids, limit_per_document=6)
+                by_doc = {}
+                for item in batched_chunks:
+                    by_doc.setdefault(item.document_id, []).append(item)
+                for doc_id in top_doc_ids:
+                    raw_chunks = by_doc.get(doc_id, [])
                     substantive = [item for item in raw_chunks if not _is_low_substance_chunk(item)]
                     pool = substantive if substantive else raw_chunks
                     if pool:
@@ -1184,14 +1182,14 @@ class AskDocumentChat:
             target_id = unique_selected[0]
             return target_id, known_docs.get(target_id, "")
 
-        if not known_docs:
+        if not known_docs or self._is_multi_doc_evaluation_request(question):
             return None
 
         # Never collapse an explicitly plural / multi-document global query to a single document.
         q_norm = _normalize_ascii(question)
         if re.search(
             r"\b(?:los|las|estos|estas|todos\s+los|todas\s+las|ambos|ambas)\s+"
-            r"(?:documentos|manuales|archivos|programas|masters?|maestrias)\b",
+            r"(?:documentos|manuales|archivos|fuentes|opciones|alternativas)\b",
             q_norm,
         ):
             return None
@@ -1208,7 +1206,7 @@ class AskDocumentChat:
             }
             matched_count = len(q_tokens & f_tokens)
             # Require at least 2 matching title tokens in global scope so a 1-word generic filename
-            # (e.g. "finanzas.md") cannot hijack a cross-document topic question.
+            # (e.g. "manual.md") cannot hijack a cross-document topic question.
             if matched_count < 2:
                 continue
             scored.append((_title_overlap_score(question, fname), matched_count, doc_id, fname))
@@ -1252,17 +1250,21 @@ class AskDocumentChat:
             else max((_cosine_of(item) for item in relevant_initial), default=self._min_similarity_score)
         )
 
-        key_fact_cache: list | None = None
+        structured_cache: list | None = None
 
-        def load_key_facts() -> list:
-            nonlocal key_fact_cache
-            if key_fact_cache is not None:
-                return key_fact_cache
+        def load_structured_pool() -> list:
+            nonlocal structured_cache
+            if structured_cache is not None:
+                return structured_cache
             collected: list = []
             seen_idx: set[int] = set()
-            kf_fetcher = getattr(self._search_similar_chunks, "get_key_fact_chunks", None)
-            if callable(kf_fetcher):
-                for item in kf_fetcher(document_ids=[target_doc_id], limit_per_document=6):
+            st_fetcher = getattr(self._search_similar_chunks, "get_structured_chunks", None)
+            if callable(st_fetcher):
+                try:
+                    st_items = st_fetcher(document_ids=[target_doc_id], limit_per_document=6, query_text=question)
+                except TypeError:
+                    st_items = st_fetcher(document_ids=[target_doc_id], limit_per_document=6)
+                for item in st_items:
                     if item.chunk_index not in seen_idx and not _is_low_substance_chunk(item):
                         seen_idx.add(item.chunk_index)
                         collected.append(item)
@@ -1272,9 +1274,9 @@ class AskDocumentChat:
                     if item.chunk_index not in seen_idx and not _is_low_substance_chunk(item):
                         seen_idx.add(item.chunk_index)
                         collected.append(item)
-            collected.sort(key=lambda item: (_key_fact_bonus(item), -item.chunk_index), reverse=True)
-            key_fact_cache = collected
-            return key_fact_cache
+            collected.sort(key=lambda item: (_structural_fact_density(item), -item.chunk_index), reverse=True)
+            structured_cache = collected
+            return structured_cache
 
         per_topic_candidates: list[list] = []
         matched_topics = 0
@@ -1286,17 +1288,24 @@ class AskDocumentChat:
             fallback = [item for item in filtered if _is_low_substance_chunk(item)]
             candidates = [*substantive, *fallback]
 
-            sub_norm = _normalize_ascii(subtopic)
-            wants_key_facts = any(sig in sub_norm for sig in KEY_FACT_SECTION_SIGNALS)
-            if wants_key_facts and not any(_key_fact_bonus(item) >= 1.5 for item in substantive):
-                key_facts = [item for item in load_key_facts() if _key_fact_bonus(item) >= 1.5]
-                if key_facts:
-                    top_kf = replace(
-                        key_facts[0],
-                        score=round(max(self._min_similarity_score, base_score - 0.02), 4),
-                        metadata={**(key_facts[0].metadata or {}), "retrieval_channel": "key_facts"},
+            sub_tokens = _query_content_tokens(subtopic)
+            if not candidates and sub_tokens:
+                matching_structured = [
+                    item
+                    for item in load_structured_pool()
+                    if len(_token_set(f"{(item.metadata or {}).get('section') or ''} {item.content or ''}") & sub_tokens) >= 1
+                ]
+                if matching_structured:
+                    matching_structured.sort(
+                        key=lambda item: (_structural_fact_density(item, sub_tokens), -item.chunk_index),
+                        reverse=True,
                     )
-                    candidates = [top_kf, *[c for c in candidates if c.chunk_index != top_kf.chunk_index]]
+                    top_st = replace(
+                        matching_structured[0],
+                        score=round(max(self._min_similarity_score, base_score - 0.02), 4),
+                        metadata={**(matching_structured[0].metadata or {}), "retrieval_channel": "structured"},
+                    )
+                    candidates = [top_st]
 
             if candidates:
                 matched_topics += 1
@@ -1372,7 +1381,7 @@ class AskDocumentChat:
         results = self._get_context(question, document_ids=document_ids, mode="qa")
         results = self._filter_relevant_results(results, mode="qa")
         if results:
-            if self._is_comparative_or_sheet_request(question):
+            if self._is_multi_doc_evaluation_request(question):
                 comparative = self._prepare_comparative_context(
                     question,
                     document_ids=document_ids,
@@ -1383,7 +1392,8 @@ class AskDocumentChat:
                         replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
                         for result in comparative[:MAX_CONTEXT_CHUNKS]
                     ]
-                    return trimmed, "comparative", None
+                    resolved_mode = "comparative" if self._is_comparison_request(question) else "evaluation"
+                    return trimmed, resolved_mode, None
             multitopic = self._prepare_multitopic_context(
                 question,
                 document_ids=document_ids,
@@ -1582,9 +1592,8 @@ class AskDocumentChat:
         normalized = _normalize_ascii(question)
         return any(keyword in normalized for keyword in COMPARE_KEYWORDS)
 
-    def _is_sheet_overview_request(self, question: str) -> bool:
-        normalized = _normalize_ascii(question)
-        return any(keyword in normalized for keyword in SHEET_OVERVIEW_KEYWORDS)
+    def _is_evaluation_request(self, question: str) -> bool:
+        return bool(_MULTI_DOC_EVALUATION_RE.search(_normalize_ascii(question)))
 
-    def _is_comparative_or_sheet_request(self, question: str) -> bool:
-        return self._is_comparison_request(question) or self._is_sheet_overview_request(question)
+    def _is_multi_doc_evaluation_request(self, question: str) -> bool:
+        return self._is_comparison_request(question) or self._is_evaluation_request(question)

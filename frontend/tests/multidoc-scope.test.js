@@ -30,12 +30,12 @@ test("Multi-doc scope: mergeSelectedDocuments accumulates documents instead of o
 
     const first = {
       documentId: "doc-1",
-      filename: "Finanzas-y-Dirección-Financiera.md",
+      filename: "Documento-Operativo-A.md",
       status: "PROCESSED",
     };
     const second = {
       documentId: "doc-2",
-      filename: "Presupuesto-2026.pdf",
+      filename: "Manual-Tecnico-B.pdf",
       status: "PROCESSED",
     };
 
@@ -44,8 +44,8 @@ test("Multi-doc scope: mergeSelectedDocuments accumulates documents instead of o
     assert.deepEqual(
       merged.documents.map((d) => [d.documentId, d.filename]),
       [
-        ["doc-1", "Finanzas-y-Dirección-Financiera.md"],
-        ["doc-2", "Presupuesto-2026.pdf"],
+        ["doc-1", "Documento-Operativo-A.md"],
+        ["doc-2", "Manual-Tecnico-B.pdf"],
       ],
     );
 
@@ -58,10 +58,7 @@ test("Multi-doc scope: mergeSelectedDocuments accumulates documents instead of o
       },
     ]);
     assert.equal(deduped.documents.length, 2);
-    assert.equal(
-      deduped.documents[0].filename,
-      "Finanzas-y-Dirección-Financiera.md",
-    );
+    assert.equal(deduped.documents[0].filename, "Documento-Operativo-A.md");
   });
 });
 
@@ -129,7 +126,7 @@ test("Multi-doc scope: applyResolvedDocumentMetadata restores real filenames aft
         "doc-1",
         {
           documentId: "doc-1",
-          filename: "Finanzas-y-Dirección-Financiera.md",
+          filename: "Documento-Operativo-A.md",
           status: "PROCESSED",
         },
       ],
@@ -137,7 +134,7 @@ test("Multi-doc scope: applyResolvedDocumentMetadata restores real filenames aft
         "doc-2",
         {
           documentId: "doc-2",
-          filename: "Politica-Tesoreria.pdf",
+          filename: "Protocolo-Control-B.pdf",
           status: "PROCESSED",
         },
       ],
@@ -149,7 +146,7 @@ test("Multi-doc scope: applyResolvedDocumentMetadata restores real filenames aft
     );
     assert.deepEqual(
       updated[0].selectedDocuments.map((d) => d.filename),
-      ["Finanzas-y-Dirección-Financiera.md", "Politica-Tesoreria.pdf"],
+      ["Documento-Operativo-A.md", "Protocolo-Control-B.pdf"],
     );
   });
 });

@@ -17,7 +17,7 @@ def fuse_reciprocal_rank(
     limit: int,
     k: int = RRF_K,
 ) -> list[SearchResult]:
-    """Combines vector and FTS rankings using Reciprocal Rank Fusion (RRF)."""
+    """Combines vector and FTS result lists using Reciprocal Rank Fusion (RRF)."""
     if not fts_results:
         return vector_results[:limit]
     if not vector_results:
@@ -65,23 +65,61 @@ class VectorRepositoryPgVector:
         min_score: float = 0.0,
         document_ids: list[str] | None = None,
         query_text: str | None = None,
+        per_doc_limit: int | None = None,
     ) -> list[SearchResult]:
         candidate_limit = max(limit * 3, limit)
         query_vector_param = bindparam("query_vector", query_vector, type_=Vector(384))
         distance = DocumentEmbeddingModel.embedding.op("<=>")(query_vector_param)
         score = (literal(1.0) - distance).label("score")
-        statement = self._session.query(
-            DocumentEmbeddingModel.chunk_id,
-            DocumentEmbeddingModel.document_id,
-            DocumentEmbeddingModel.chunk_index,
-            DocumentEmbeddingModel.chunk_content,
-            DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
-            score,
-        ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
-        statement = self._apply_access_filter(statement)
-        if document_ids:
-            statement = statement.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
-        vector_rows = statement.filter(score >= min_score).order_by(distance.asc()).limit(candidate_limit).all()
+        per_doc_cap = int(per_doc_limit) if isinstance(per_doc_limit, int) and per_doc_limit > 0 else None
+
+        if per_doc_cap is not None:
+            vec_rn = func.row_number().over(
+                partition_by=DocumentEmbeddingModel.document_id,
+                order_by=distance.asc(),
+            ).label("rn")
+            vec_base = self._session.query(
+                DocumentEmbeddingModel.chunk_id.label("chunk_id"),
+                DocumentEmbeddingModel.document_id.label("document_id"),
+                DocumentEmbeddingModel.chunk_index.label("chunk_index"),
+                DocumentEmbeddingModel.chunk_content.label("chunk_content"),
+                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+                score,
+                distance.label("distance"),
+                vec_rn,
+            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+            vec_base = self._apply_access_filter(vec_base)
+            if document_ids:
+                vec_base = vec_base.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            ranked_vec_sq = vec_base.filter(score >= min_score).subquery("ranked_vec")
+            vector_rows = (
+                self._session.query(
+                    ranked_vec_sq.c.chunk_id,
+                    ranked_vec_sq.c.document_id,
+                    ranked_vec_sq.c.chunk_index,
+                    ranked_vec_sq.c.chunk_content,
+                    ranked_vec_sq.c.chunk_metadata,
+                    ranked_vec_sq.c.score,
+                )
+                .filter(ranked_vec_sq.c.rn <= per_doc_cap)
+                .order_by(ranked_vec_sq.c.distance.asc())
+                .limit(candidate_limit)
+                .all()
+            )
+        else:
+            statement = self._session.query(
+                DocumentEmbeddingModel.chunk_id,
+                DocumentEmbeddingModel.document_id,
+                DocumentEmbeddingModel.chunk_index,
+                DocumentEmbeddingModel.chunk_content,
+                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+                score,
+            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+            statement = self._apply_access_filter(statement)
+            if document_ids:
+                statement = statement.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            vector_rows = statement.filter(score >= min_score).order_by(distance.asc()).limit(candidate_limit).all()
+
         vector_results = [
             SearchResult(
                 document_id=str(row.document_id),
@@ -105,24 +143,59 @@ class VectorRepositoryPgVector:
 
         ts_query = func.websearch_to_tsquery("spanish", clean_query)
         fts_rank = func.ts_rank_cd(DocumentEmbeddingModel.content_tsv, ts_query).label("fts_rank")
-        fts_stmt = self._session.query(
-            DocumentEmbeddingModel.chunk_id,
-            DocumentEmbeddingModel.document_id,
-            DocumentEmbeddingModel.chunk_index,
-            DocumentEmbeddingModel.chunk_content,
-            DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
-            fts_rank,
-            score.label("vector_score"),
-        ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
-        fts_stmt = self._apply_access_filter(fts_stmt)
-        if document_ids:
-            fts_stmt = fts_stmt.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
-        fts_rows = (
-            fts_stmt.filter(DocumentEmbeddingModel.content_tsv.op("@@")(ts_query))
-            .order_by(fts_rank.desc())
-            .limit(candidate_limit)
-            .all()
-        )
+        if per_doc_cap is not None:
+            fts_rn = func.row_number().over(
+                partition_by=DocumentEmbeddingModel.document_id,
+                order_by=fts_rank.desc(),
+            ).label("rn")
+            fts_base = self._session.query(
+                DocumentEmbeddingModel.chunk_id.label("chunk_id"),
+                DocumentEmbeddingModel.document_id.label("document_id"),
+                DocumentEmbeddingModel.chunk_index.label("chunk_index"),
+                DocumentEmbeddingModel.chunk_content.label("chunk_content"),
+                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+                fts_rank,
+                score.label("vector_score"),
+                fts_rn,
+            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+            fts_base = self._apply_access_filter(fts_base)
+            if document_ids:
+                fts_base = fts_base.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            ranked_fts_sq = fts_base.filter(DocumentEmbeddingModel.content_tsv.op("@@")(ts_query)).subquery("ranked_fts")
+            fts_rows = (
+                self._session.query(
+                    ranked_fts_sq.c.chunk_id,
+                    ranked_fts_sq.c.document_id,
+                    ranked_fts_sq.c.chunk_index,
+                    ranked_fts_sq.c.chunk_content,
+                    ranked_fts_sq.c.chunk_metadata,
+                    ranked_fts_sq.c.fts_rank,
+                    ranked_fts_sq.c.vector_score,
+                )
+                .filter(ranked_fts_sq.c.rn <= per_doc_cap)
+                .order_by(ranked_fts_sq.c.fts_rank.desc())
+                .limit(candidate_limit)
+                .all()
+            )
+        else:
+            fts_stmt = self._session.query(
+                DocumentEmbeddingModel.chunk_id,
+                DocumentEmbeddingModel.document_id,
+                DocumentEmbeddingModel.chunk_index,
+                DocumentEmbeddingModel.chunk_content,
+                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+                fts_rank,
+                score.label("vector_score"),
+            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+            fts_stmt = self._apply_access_filter(fts_stmt)
+            if document_ids:
+                fts_stmt = fts_stmt.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            fts_rows = (
+                fts_stmt.filter(DocumentEmbeddingModel.content_tsv.op("@@")(ts_query))
+                .order_by(fts_rank.desc())
+                .limit(candidate_limit)
+                .all()
+            )
 
         fts_results = [
             SearchResult(
@@ -148,40 +221,49 @@ class VectorRepositoryPgVector:
         document_ids: list[str],
         limit_per_document: int,
     ) -> list[SearchResult]:
-        unique_ids = list(dict.fromkeys(document_ids))
+        unique_ids = list(dict.fromkeys(doc_id for doc_id in document_ids if doc_id))
         if not unique_ids:
             return []
 
-        results: list[SearchResult] = []
-        for document_id in unique_ids:
-            statement = self._session.query(
-                DocumentEmbeddingModel.chunk_id,
-                DocumentEmbeddingModel.document_id,
-                DocumentEmbeddingModel.chunk_index,
-                DocumentEmbeddingModel.chunk_content,
-                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
-            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
-            statement = self._apply_access_filter(statement)
-            rows = (
-                statement.filter(DocumentEmbeddingModel.document_id == document_id)
-                .order_by(DocumentEmbeddingModel.chunk_index.asc())
-                .limit(limit_per_document)
-                .all()
+        per_doc_cap = max(1, limit_per_document)
+        rn = func.row_number().over(
+            partition_by=DocumentEmbeddingModel.document_id,
+            order_by=DocumentEmbeddingModel.chunk_index.asc(),
+        ).label("rn")
+        base_stmt = self._session.query(
+            DocumentEmbeddingModel.chunk_id.label("chunk_id"),
+            DocumentEmbeddingModel.document_id.label("document_id"),
+            DocumentEmbeddingModel.chunk_index.label("chunk_index"),
+            DocumentEmbeddingModel.chunk_content.label("chunk_content"),
+            DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+            rn,
+        ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+        base_stmt = self._apply_access_filter(base_stmt)
+        ranked_sq = base_stmt.filter(DocumentEmbeddingModel.document_id.in_(unique_ids)).subquery("doc_chunks")
+        rows = (
+            self._session.query(
+                ranked_sq.c.chunk_id,
+                ranked_sq.c.document_id,
+                ranked_sq.c.chunk_index,
+                ranked_sq.c.chunk_content,
+                ranked_sq.c.chunk_metadata,
             )
-            results.extend(
-                SearchResult(
-                    document_id=str(row.document_id),
-                    chunk_id=str(row.chunk_id),
-                    chunk_index=row.chunk_index,
-                    content=row.chunk_content,
-                    score=1.0,
-                    filename=(row.chunk_metadata or {}).get("filename"),
-                    metadata=row.chunk_metadata or {},
-                )
-                for row in rows
+            .filter(ranked_sq.c.rn <= per_doc_cap)
+            .order_by(ranked_sq.c.chunk_index.asc(), ranked_sq.c.document_id.asc())
+            .all()
+        )
+        return [
+            SearchResult(
+                document_id=str(row.document_id),
+                chunk_id=str(row.chunk_id),
+                chunk_index=row.chunk_index,
+                content=row.chunk_content,
+                score=1.0,
+                filename=(row.chunk_metadata or {}).get("filename"),
+                metadata=row.chunk_metadata or {},
             )
-        # Interleave document positions so the prompt cap does not favor the first selected file.
-        return sorted(results, key=lambda result: result.chunk_index)
+            for row in rows
+        ]
 
     def get_adjacent_chunks(
         self,
@@ -240,82 +322,85 @@ class VectorRepositoryPgVector:
         )
         return [(str(row.document_id), str(row.filename or "")) for row in rows]
 
-    def get_key_fact_chunks(
+    def get_structured_chunks(
         self,
         document_ids: list[str],
         limit_per_document: int = 6,
+        query_text: str | None = None,
     ) -> list[SearchResult]:
-        """Retrieves key-fact / technical-sheet chunks anywhere in authorized documents (scales past chunk 36)."""
+        """Retrieves high-structural-density chunks (tables, key:value pairs, quantitative values) in one SQL query."""
         unique_ids = list(dict.fromkeys(doc_id for doc_id in document_ids if doc_id))
         if not unique_ids:
             return []
 
-        ts_query = func.websearch_to_tsquery(
-            "spanish",
-            (
-                '"datos clave" OR ficha OR requisitos OR condiciones OR duracion OR modalidad '
-                "OR creditos OR ects OR rvoe OR titulacion OR plazo OR monto OR comienzo OR horario"
-            ),
-        )
-        section_text = func.coalesce(DocumentEmbeddingModel.metadata_["section"].astext, "")
-        section_match = or_(
-            section_text.ilike("%datos clave%"),
-            section_text.ilike("%ficha%"),
-            section_text.ilike("%requisit%"),
-            section_text.ilike("%condicion%"),
-            section_text.ilike("%durac%"),
-            section_text.ilike("%modalidad%"),
-            section_text.ilike("%titulac%"),
-            section_text.ilike("%credit%"),
-            section_text.ilike("%plazo%"),
-            section_text.ilike("%monto%"),
-        )
-        section_priority = case((section_match, 1), else_=0).label("section_priority")
-        fts_rank = func.ts_rank_cd(DocumentEmbeddingModel.content_tsv, ts_query).label("fts_rank")
-
-        results: list[SearchResult] = []
         per_doc_cap = max(1, limit_per_document)
-        for document_id in unique_ids:
-            statement = self._session.query(
-                DocumentEmbeddingModel.chunk_id,
-                DocumentEmbeddingModel.document_id,
-                DocumentEmbeddingModel.chunk_index,
-                DocumentEmbeddingModel.chunk_content,
-                DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
-                section_priority,
-                fts_rank,
-            ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
-            statement = self._apply_access_filter(statement)
-            rows = (
-                statement.filter(
-                    DocumentEmbeddingModel.document_id == document_id,
-                    or_(section_match, DocumentEmbeddingModel.content_tsv.op("@@")(ts_query)),
-                )
-                .order_by(
-                    section_priority.desc(),
-                    fts_rank.desc(),
-                    DocumentEmbeddingModel.chunk_index.asc(),
-                )
-                .limit(per_doc_cap)
-                .all()
+        has_table = DocumentEmbeddingModel.chunk_content.op("~")(r"\|[^|\n]+\|[^|\n]+\|")
+        has_kv = DocumentEmbeddingModel.chunk_content.op("~")(r"(?m)^[ \t\-*•]*[^:\n]{2,40}:[ \t]+\S+")
+        has_digits = DocumentEmbeddingModel.chunk_content.op("~")(r"\d")
+        struct_score = (
+            case((has_table, 2), else_=0)
+            + case((has_kv, 2), else_=0)
+            + case((has_digits, 1), else_=0)
+        ).label("struct_score")
+
+        clean_query = (query_text or "").strip()
+        if clean_query:
+            ts_query = func.websearch_to_tsquery("spanish", clean_query)
+            fts_rank = func.ts_rank_cd(DocumentEmbeddingModel.content_tsv, ts_query).label("fts_rank")
+            match_clause = or_(struct_score >= 2, DocumentEmbeddingModel.content_tsv.op("@@")(ts_query))
+        else:
+            fts_rank = literal(0.0).label("fts_rank")
+            match_clause = struct_score >= 2
+
+        rn = func.row_number().over(
+            partition_by=DocumentEmbeddingModel.document_id,
+            order_by=(struct_score.desc(), fts_rank.desc(), DocumentEmbeddingModel.chunk_index.asc()),
+        ).label("rn")
+
+        base_stmt = self._session.query(
+            DocumentEmbeddingModel.chunk_id.label("chunk_id"),
+            DocumentEmbeddingModel.document_id.label("document_id"),
+            DocumentEmbeddingModel.chunk_index.label("chunk_index"),
+            DocumentEmbeddingModel.chunk_content.label("chunk_content"),
+            DocumentEmbeddingModel.metadata_.label("chunk_metadata"),
+            fts_rank,
+            rn,
+        ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+        base_stmt = self._apply_access_filter(base_stmt)
+        ranked_sq = base_stmt.filter(
+            DocumentEmbeddingModel.document_id.in_(unique_ids),
+            match_clause,
+        ).subquery("structured_chunks")
+
+        rows = (
+            self._session.query(
+                ranked_sq.c.chunk_id,
+                ranked_sq.c.document_id,
+                ranked_sq.c.chunk_index,
+                ranked_sq.c.chunk_content,
+                ranked_sq.c.chunk_metadata,
+                ranked_sq.c.fts_rank,
             )
-            results.extend(
-                SearchResult(
-                    document_id=str(row.document_id),
-                    chunk_id=str(row.chunk_id),
-                    chunk_index=row.chunk_index,
-                    content=row.chunk_content,
-                    score=0.0,
-                    filename=(row.chunk_metadata or {}).get("filename"),
-                    metadata={
-                        **(row.chunk_metadata or {}),
-                        "retrieval_channel": "key_facts",
-                        "fts_rank": float(row.fts_rank or 0.0),
-                    },
-                )
-                for row in rows
+            .filter(ranked_sq.c.rn <= per_doc_cap)
+            .order_by(ranked_sq.c.document_id.asc(), ranked_sq.c.rn.asc())
+            .all()
+        )
+        return [
+            SearchResult(
+                document_id=str(row.document_id),
+                chunk_id=str(row.chunk_id),
+                chunk_index=row.chunk_index,
+                content=row.chunk_content,
+                score=0.0,
+                filename=(row.chunk_metadata or {}).get("filename"),
+                metadata={
+                    **(row.chunk_metadata or {}),
+                    "retrieval_channel": "structured",
+                    "fts_rank": float(row.fts_rank or 0.0),
+                },
             )
-        return results
+            for row in rows
+        ]
 
     def _apply_access_filter(self, statement):
         if is_superadmin_user(self._current_user):

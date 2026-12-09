@@ -106,9 +106,9 @@ def test_similarity_threshold_rejects_out_of_topic_and_suggests_supervision() ->
         document_id="doc-1",
         chunk_id="chk-unrelated",
         chunk_index=0,
-        content="Política de vacaciones anuales del personal administrativo.",
+        content="Procedimiento interno de archivo y custodia documental.",
         score=0.18,
-        filename="rrhh.docx",
+        filename="archivo_interno.docx",
         metadata={"rrf_score": 0.016393, "retrieval_channel": "vector", "vector_score": 0.18},
     )
     llm = _SpyLLM(["No deberia responder"])

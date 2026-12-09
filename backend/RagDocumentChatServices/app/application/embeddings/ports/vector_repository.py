@@ -11,6 +11,7 @@ class VectorRepository(Protocol):
         min_score: float = 0.0,
         document_ids: list[str] | None = None,
         query_text: str | None = None,
+        per_doc_limit: int | None = None,
     ) -> list[SearchResult]:
         ...
 
@@ -34,9 +35,10 @@ class VectorRepository(Protocol):
     ) -> list[tuple[str, str]]:
         ...
 
-    def get_key_fact_chunks(
+    def get_structured_chunks(
         self,
         document_ids: list[str],
         limit_per_document: int = 6,
+        query_text: str | None = None,
     ) -> list[SearchResult]:
         ...
