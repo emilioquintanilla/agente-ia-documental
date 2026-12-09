@@ -9,11 +9,28 @@ interface InlineOptions {
 
 const MAX_EXPANDED_CITATION_RANGE = 12;
 
-const CITATION_ONLY_LINE_RE =
-  /^(?:(?:\[|【)\s*Fuentes?\s+\d+(?:\s*(?:[-–]\s*\d+|(?:,|y)\s*(?:Fuentes?\s+)?\d+))*\s*(?:\]|】)\s*)+$/i;
+const DAGGER_PREFIX_PATTERN = String.raw`(?:\d+(?::\d+)?\s*†\s*)?`;
+const SOURCE_WORD_PATTERN = String.raw`${DAGGER_PREFIX_PATTERN}Fuentes?:?\s*#?`;
+const RANGE_SEP_PATTERN = String.raw`(?:[-‑‒–—−]|\b(?:a|al)\b)`;
+const CITATION_ITEM_PATTERN = String.raw`\d+(?:\s*${RANGE_SEP_PATTERN}\s*(?:${SOURCE_WORD_PATTERN})?\d+)?`;
+const CITATION_SPEC_PATTERN = String.raw`${CITATION_ITEM_PATTERN}(?:\s*(?:[,;]|\by\b)\s*(?:${SOURCE_WORD_PATTERN})?${CITATION_ITEM_PATTERN})*`;
+const CITATION_TOKEN_PATTERN = String.raw`(?:\[|【)\s*${SOURCE_WORD_PATTERN}(${CITATION_SPEC_PATTERN})\s*(?:\]|】)`;
 
-const INLINE_TOKEN_RE =
-  /((?:\[|【)\s*Fuentes?\s+(\d+(?:\s*(?:[-–]\s*\d+|(?:,|y)\s*(?:Fuentes?\s+)?\d+))*)\s*(?:\]|】)|<br\s*\/?>|`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*)/gi;
+const CITATION_ONLY_LINE_RE = new RegExp(
+  String.raw`^(?:(?:\[|【)\s*${SOURCE_WORD_PATTERN}${CITATION_SPEC_PATTERN}\s*(?:\]|】)\s*)+$`,
+  "i",
+);
+
+const INLINE_TOKEN_PATTERN =
+  String.raw`(${CITATION_TOKEN_PATTERN}|<br\s*\/?>|` +
+  "`([^`\\n]+)`" +
+  String.raw`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*)`;
+
+const SOURCE_PREFIX_RE = new RegExp(String.raw`^${SOURCE_WORD_PATTERN}`, "i");
+const RANGE_PART_RE = new RegExp(
+  String.raw`^(\d+)\s*${RANGE_SEP_PATTERN}\s*(?:${SOURCE_WORD_PATTERN})?(\d+)$`,
+  "i",
+);
 
 const HR_LINE_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const ORDERED_ITEM_RE = /^(\s*)(\d+)\.\s+(.*)$/;
@@ -22,12 +39,12 @@ const UNORDERED_ITEM_RE = /^(\s*)[-*•]\s+(.*)$/;
 function expandCitationNumbers(spec: string): number[] {
   const result: number[] = [];
   const seen = new Set<number>();
-  const parts = spec.split(/\s*(?:,|\by\b)\s*/i);
+  const parts = spec.split(/\s*(?:[,;]|\by\b)\s*/i);
 
   for (const rawPart of parts) {
-    const cleaned = rawPart.replace(/^Fuentes?\s+/i, "").trim();
+    const cleaned = rawPart.replace(SOURCE_PREFIX_RE, "").trim();
     if (!cleaned) continue;
-    const rangeMatch = /^(\d+)\s*[-–]\s*(\d+)$/.exec(cleaned);
+    const rangeMatch = RANGE_PART_RE.exec(cleaned);
     if (rangeMatch) {
       const start = Number(rangeMatch[1]);
       const end = Number(rangeMatch[2]);
@@ -73,12 +90,12 @@ export function renderInlineMarkdown(
   const effectiveSourceCount =
     options.sourceCount ?? (Array.isArray(sources) ? sources.length : 0);
   const nodes: ReactNode[] = [];
+  const tokenRe = new RegExp(INLINE_TOKEN_PATTERN, "gi");
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let keyCounter = 0;
 
-  INLINE_TOKEN_RE.lastIndex = 0;
-  while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
+  while ((match = tokenRe.exec(text)) !== null) {
     if (match.index > lastIndex) {
       nodes.push(text.slice(lastIndex, match.index));
     }
@@ -127,11 +144,19 @@ export function renderInlineMarkdown(
     } else if (codeText !== undefined) {
       nodes.push(<code key={`code-${keyCounter++}`}>{codeText}</code>);
     } else if (boldText !== undefined) {
-      nodes.push(<strong key={`b-${keyCounter++}`}>{boldText}</strong>);
+      nodes.push(
+        <strong key={`b-${keyCounter++}`}>
+          {renderInlineMarkdown(boldText, options)}
+        </strong>,
+      );
     } else if (italicText !== undefined) {
-      nodes.push(<em key={`i-${keyCounter++}`}>{italicText}</em>);
+      nodes.push(
+        <em key={`i-${keyCounter++}`}>
+          {renderInlineMarkdown(italicText, options)}
+        </em>,
+      );
     }
-    lastIndex = INLINE_TOKEN_RE.lastIndex;
+    lastIndex = tokenRe.lastIndex;
   }
 
   if (lastIndex < text.length) {

@@ -26,9 +26,7 @@ RESIDUAL_HTML_TAG_RE = re.compile(
     r"</?(?:sup|sub|span|b|strong|i|em|u|small|mark|br|font|p|div)\b[^>]*>",
     re.IGNORECASE,
 )
-OCR_GLUED_DIGIT_RE = re.compile(
-    r"(?:\b\d+[A-ZÁÉÍÓÚÑÜ]{3,}\b|\b(?!(?:ISO|IFRS|NIIF|UNE|RFC|RVOE)\d)[A-ZÁÉÍÓÚÑÜ]{3,}\d+\b)"
-)
+OCR_GLUED_DIGIT_RE = re.compile(r"(?:\b\d+[A-ZÁÉÍÓÚÑÜ]{3,}\b|\b[A-ZÁÉÍÓÚÑÜ]{3,}\d+\b)")
 DUPLICATED_UPPER_WORD_RE = re.compile(r"^\b([A-ZÁÉÍÓÚÑÜ]{2,})\s+\1\b")
 KNOWN_DOC_EXTENSIONS = {".md", ".markdown", ".pdf", ".docx", ".doc", ".txt", ".csv", ".pptx", ".xlsx", ".html", ".htm"}
 
@@ -39,27 +37,6 @@ SECTION_PREFIX_TEMPLATE = "[Sección: {section}]\n"
 DOC_AND_SECTION_PREFIX_TEMPLATE = "[Documento: {doc} | Sección: {section}]\n"
 DOC_ONLY_PREFIX_TEMPLATE = "[Documento: {doc}]\n"
 _MINOR_HEADING_KEYWORDS = {"tema", "sección", "seccion"}
-_GENERIC_SINGLE_WORD_BADGES = {
-    "online",
-    "presencial",
-    "semipresencial",
-    "hibrido",
-    "híbrido",
-    "eude",
-    "experiencia",
-    "ranking",
-    "rankings",
-    "top",
-    "business",
-    "school",
-    "live",
-    "new",
-    "nuevo",
-    "portada",
-    "espana",
-    "españa",
-    "madrid",
-}
 
 
 @dataclass(frozen=True)
@@ -101,9 +78,10 @@ def _clean_heading_title(raw: str) -> str:
 
 
 def _is_noise_heading(title: str, *, explicit_md: bool = False) -> bool:
-    """Rejects PDF->MD OCR junk, bare numbers, and generic badge stamps from becoming section headings.
+    """Blocks promotion of OCR noise, bare digits, and standalone unnumbered uppercase tokens to headings.
 
-    Preserves legitimate headings and valid alphanumeric codes (ARTÍCULO 5, ANEXO 1, ISO 9001, RVOE 20252202).
+    Non-destructive: lines rejected here remain intact inside the document body.
+    Preserves legitimate headings with spaced or hyphenated codes (ARTÍCULO 5, ANEXO 1, ISO 9001, ACTA-2026-014).
     """
     if not title or len(title) > 130:
         return True
@@ -120,21 +98,16 @@ def _is_noise_heading(title: str, *, explicit_md: bool = False) -> bool:
     is_all_caps = bool(letters) and (sum(1 for ch in letters if ch.isupper()) / len(letters)) >= 0.85
 
     if len(tokens) == 1:
-        lower_tok = tokens[0].lower()
-        if lower_tok in _GENERIC_SINGLE_WORD_BADGES:
-            return True
-        # Short single-word ALL-CAPS acronyms/stamps (e.g. EUDE, OCDE, KPI, FSO, MBA) are never parent sections.
-        if is_all_caps and len(letters) <= 5:
-            return True
-        # Reject single-word non-Markdown headings completely (explicit Markdown like "###### Docente" is kept).
-        if not explicit_md:
+        # Standalone unnumbered single-word uppercase stamps or non-Markdown single words are never headings;
+        # explicit Title-Case Markdown leaf headings (e.g. "## Glosario", "###### Alcance") remain valid.
+        if is_all_caps or not explicit_md:
             return True
 
     return False
 
 
 def _is_all_caps_major(candidate: str) -> bool:
-    """True for standalone ALL-CAPS module titles (with optional numeric prefix) without matching short acronyms."""
+    """True for standalone ALL-CAPS section titles (with optional numeric prefix) without matching single acronyms."""
     if len(candidate) > 120 or MULTI_LEVEL_PREFIX_RE.match(candidate) or _is_noise_heading(candidate):
         return False
     letters = [ch for ch in candidate if ch.isalpha()]
@@ -153,7 +126,7 @@ def _is_explicit_major_module(candidate: str) -> bool:
 
 
 def _detect_heading(line: str) -> tuple[int, str, bool, bool] | None:
-    """Detects Markdown, module, ALL-CAPS (including numeric prefixes), bold, and multi-level numbered headings.
+    """Detects Markdown, structural section, ALL-CAPS, bold, and multi-level numbered headings.
 
     Returns (level, title, is_major_module, is_explicit_md) or None.
     """
@@ -195,8 +168,8 @@ def _detect_heading(line: str) -> tuple[int, str, bool, bool] | None:
         level = 2 if is_major else 3
         return level, candidate, is_major, False
 
-    # 2. ALL-CAPS standalone headings (e.g. "5 FINANCIACIÓN ALTERNATIVA Y GESTIÓN DE TESORERÍA").
-    # Guard against short acronyms like OCDE, PYMES, EBITDA, KPI by requiring >= 10 letters and >= 2 words.
+    # 2. ALL-CAPS standalone headings (e.g. "5 OPERACIONES GENERALES Y CONTROL DE PROCESOS").
+    # Guard against short standalone acronyms by requiring >= 10 letters and >= 2 words.
     letters = [ch for ch in candidate if ch.isalpha()]
     alpha_words = ALPHA_WORD_RE.findall(candidate)
     if len(candidate) <= 120 and len(letters) >= 10 and len(alpha_words) >= 2:
@@ -205,12 +178,12 @@ def _detect_heading(line: str) -> tuple[int, str, bool, bool] | None:
             is_sub = bool(MULTI_LEVEL_PREFIX_RE.match(candidate))
             return (3 if is_sub else 2), candidate, (not is_sub), False
 
-    # 3. Bold standalone lines (e.g. "**1. Financiación bancaria**", "**Requisitos generales**").
+    # 3. Bold standalone lines (e.g. "**1. Procedimiento operativo**", "**Requisitos generales**").
     if is_bold_line and len(letters) >= 6 and len(candidate) <= 110 and not candidate.endswith(":"):
         level = 4 if MULTI_LEVEL_PREFIX_RE.match(candidate) else 3
         return level, candidate, False, False
 
-    # 4. Multi-level numbered subsection headings (e.g. "5.1 Financiación bancaria", "2.3.1 Liquidez").
+    # 4. Multi-level numbered subsection headings (e.g. "5.1 Procedimiento inicial", "2.3.1 Verificación").
     sub_match = SUBSECTION_NUMBERED_RE.match(candidate)
     if sub_match and len(candidate) <= 105 and not candidate.endswith(":"):
         prefix = sub_match.group(1)
@@ -379,7 +352,7 @@ class CreateDocumentEmbeddings:
     ) -> list[_RawSegment]:
         """Merges consecutive short segments belonging to the same exact section or numbered subtopics of a module.
 
-        Never merges or overwrites independent explicit Markdown headings (e.g. Datos Clave, Docente, 2.3., 3.3.).
+        Never merges or overwrites independent explicit Markdown headings (e.g. Resumen, Alcance, 2.3., 3.3.).
         """
         if len(raw_segments) <= 1:
             return raw_segments
@@ -620,18 +593,13 @@ class CreateDocumentEmbeddings:
                     active_page = int(page_match.group(1))
                     continue
 
-                # Drop pure numeric Markdown heading artifacts (e.g. "# 0") without ever dropping lines with codes.
                 md_probe = HEADING_RE.match(stripped)
-                if md_probe and not ALPHA_WORD_RE.search(_clean_heading_title(md_probe.group(2))):
-                    flush_paragraph()
-                    continue
-
                 detected = _detect_heading(stripped)
                 if detected is not None:
                     flush_paragraph()
                     level, title, is_major, is_explicit_md = detected
-                    # Major module titles (e.g. ALL-CAPS "5 FINANCIACIÓN ALTERNATIVA...") take precedence over
-                    # numbered Markdown "## 1. ..." subtopics so subtopics always nest as children of the module.
+                    # Major section titles (e.g. ALL-CAPS "5 OPERACIONES GENERALES...") take precedence over
+                    # numbered Markdown "## 1. ..." subtopics so subtopics always nest as children of the parent.
                     has_major_parent_at_l2 = any(lvl == 2 and maj for lvl, _, maj in heading_stack)
                     if level == 2 and not is_major and has_major_parent_at_l2 and NUMBERED_SUBTOPIC_RE.match(title):
                         level = 3

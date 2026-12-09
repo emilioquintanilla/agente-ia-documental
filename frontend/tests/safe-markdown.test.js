@@ -63,7 +63,7 @@ test("SafeMarkdown renders headings, lists, bold, code, clickable citations, and
   }
 });
 
-test("SafeMarkdown normalizes citation variants, preserves consecutive ordered lists with sub-bullets, and renders <br> and ---", async () => {
+test("SafeMarkdown normalizes dagger and range citation variants (including inside bold/italic), preserves consecutive ordered lists, and renders <br> and ---", async () => {
   const server = await createServer({
     configFile: false,
     plugins: [react()],
@@ -79,7 +79,7 @@ test("SafeMarkdown normalizes citation variants, preserves consecutive ordered l
       "/src/features/chat/ui/SafeMarkdown.tsx",
     );
     const md = [
-      "Resumen con citas variadas [Fuente 1, 2], rango [Fuente 1-3] y corchetes anchos 【Fuente 2】.",
+      "Resumen con citas variadas [Fuente 1, 2], daga 【1†Fuente 1】 / [2†Fuente 2], rango [Fuente 3-6] y negrita **conclusión [Fuente 3-6] y 【1†Fuente 1】**.",
       "",
       "---",
       "",
@@ -88,46 +88,30 @@ test("SafeMarkdown normalizes citation variants, preserves consecutive ordered l
       "   - Subtema B",
       "",
       "2. **Bloque 2**",
-      "[Fuente 2]",
+      "【2†Fuente 2】",
       "   - Subtema C",
       "",
-      "3. **Bloque 3** [Fuente 3]",
+      "3. **Bloque 3** [Fuente 3-6]",
       "",
-      "| Aspecto | Programa A | Programa B |",
+      "| Aspecto | Opción A | Opción B |",
       "| --- | --- | --- |",
-      "| Modalidad | Online<br>En directo | Presencial<br/>Mixta |",
+      "| Régimen | Remoto<br>Continuo | Mixto<br/>Turnos |",
     ].join("\n");
+
+    const sources = [1, 2, 3, 4, 5, 6].map((n) => ({
+      documentId: `d${n}`,
+      chunkId: `c${n}`,
+      content: `Extracto ${n}`,
+      score: 0.9 - n * 0.02,
+      filename: n % 2 === 1 ? "Documento_A.md" : "Manual_B.md",
+      section: `Sección ${n}`,
+    }));
 
     const html = renderToStaticMarkup(
       React.createElement(SafeMarkdown, {
         content: md,
-        sourceCount: 3,
-        sources: [
-          {
-            documentId: "d1",
-            chunkId: "c1",
-            content: "A",
-            score: 0.9,
-            filename: "Finanzas.md",
-            section: "Módulo 5",
-          },
-          {
-            documentId: "d2",
-            chunkId: "c2",
-            content: "B",
-            score: 0.85,
-            filename: "IA.md",
-            section: "Datos Clave",
-          },
-          {
-            documentId: "d3",
-            chunkId: "c3",
-            content: "C",
-            score: 0.8,
-            filename: "Finanzas.md",
-            section: "Módulo 6",
-          },
-        ],
+        sourceCount: 6,
+        sources,
         onCitationClick: () => {},
       }),
     );
@@ -145,15 +129,24 @@ test("SafeMarkdown normalizes citation variants, preserves consecutive ordered l
     assert.doesNotMatch(html, /<p[^>]*>---<\/p>/);
 
     // Safe React <br/> inside table cells (no literal "&lt;br&gt;")
-    assert.match(html, /Online<br\/>En directo/);
-    assert.match(html, /Presencial<br\/>Mixta/);
+    assert.match(html, /Remoto<br\/>Continuo/);
+    assert.match(html, /Mixto<br\/>Turnos/);
     assert.doesNotMatch(html, /&lt;br/i);
 
-    // All citation variants rendered as compact micro-badges 1, 2, 3 with WCAG-compatible aria-labels
-    assert.match(html, /aria-label="Fuente 1 · Finanzas\.md · Módulo 5">1<\/button>/);
-    assert.match(html, /aria-label="Fuente 2 · IA\.md · Datos Clave">2<\/button>/);
-    assert.match(html, /aria-label="Fuente 3 · Finanzas\.md · Módulo 6">3<\/button>/);
-    assert.doesNotMatch(html, /【Fuente/);
+    // Dagger citations (【1†Fuente 1】, [2†Fuente 2]) and ranges ([Fuente 3-6], even inside **bold**) expand cleanly to clickable micro-badges 1..6 with zero raw text left behind
+    for (let n = 1; n <= 6; n += 1) {
+      const expectedFile = n % 2 === 1 ? "Documento_A\\.md" : "Manual_B\\.md";
+      assert.match(
+        html,
+        new RegExp(
+          `aria-label="Fuente ${n} · ${expectedFile} · Sección ${n}">${n}</button>`,
+        ),
+      );
+    }
+    assert.doesNotMatch(html, /†/);
+    assert.doesNotMatch(html, /【/);
+    assert.doesNotMatch(html, /\[Fuente/i);
+    assert.doesNotMatch(html, /3-6/);
 
     // Indented sub-bullets inside unordered lists also nest cleanly as <ul class="md-sublist">
     const nestedUnorderedHtml = renderToStaticMarkup(

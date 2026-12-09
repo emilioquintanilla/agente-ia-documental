@@ -115,33 +115,38 @@ def test_provider_failure_returns_chat_fallback(provider_factory):
     assert len(requests) == 1
 
 
-def test_comparative_mode_applies_safe_3200_token_floor_and_catalog_block_stays_separate(provider_factory):
+def test_comparative_and_evaluation_modes_apply_safe_3800_token_floor_and_catalog_stays_separate(provider_factory):
     provider, requests = provider_factory(lambda _: httpx.Response(200, json=completion([{
         "index": 0, "finish_reason": "stop",
         "message": {"role": "assistant", "content": "Tabla consolidada [Fuente 1]."},
     }])))
-    # Provider fixture has max_tokens=80; comparative mode must lift max_completion_tokens to >= 3800.
-    provider.answer_with_context("Compara ambos documentos", CONTEXT, mode="comparative")
+    # Provider fixture has max_tokens=80; comparative and evaluation modes must lift max_completion_tokens to 3800.
+    provider.answer_with_context("Compara ambos documentos en una matriz", CONTEXT, mode="comparative")
     comp_payload = json.loads(requests[0].content)
     assert comp_payload["max_completion_tokens"] == 3800
     comp_sys = comp_payload["messages"][0]["content"]
     assert "COMIENZA DIRECTAMENTE con UNA sola tabla comparativa completa" in comp_sys
-    assert "PROHIBIDO redactar fichas" in comp_sys
+    assert "matrices o cuadros resumen" in comp_sys
     assert "No especificado" in comp_sys
     assert "coloca [Fuente N] una sola vez" in comp_sys
+
+    provider.answer_with_context("¿Cuál opción cumple los tres requisitos?", CONTEXT, mode="evaluation")
+    eval_payload = json.loads(requests[1].content)
+    assert eval_payload["max_completion_tokens"] == 3800
+    assert "evalúa cada documento candidato" in eval_payload["messages"][0]["content"]
 
     # Catalog mode renders <document_catalog> separately from numbered <document_context>.
     provider.answer_with_context(
         "¿Qué documentos hay?",
         CONTEXT,
         mode="catalog",
-        catalog_documents=["Finanzas.md", "Master-IA.md"],
+        catalog_documents=["Documento_A.md", "Manual_B.md"],
     )
-    cat_payload = json.loads(requests[1].content)
+    cat_payload = json.loads(requests[2].content)
     user_msg = cat_payload["messages"][1]["content"]
     assert "<document_catalog>" in user_msg
-    assert "- Finanzas.md" in user_msg
-    assert "- Master-IA.md" in user_msg
+    assert "- Documento_A.md" in user_msg
+    assert "- Manual_B.md" in user_msg
     assert user_msg.index("<document_catalog>") < user_msg.index("<document_context>")
     assert "[Fuente 2]" not in user_msg
     assert "lista numerada consecutiva real (1., 2., 3., 4.)" in comp_sys

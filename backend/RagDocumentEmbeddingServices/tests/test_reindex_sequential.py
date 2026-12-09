@@ -28,9 +28,9 @@ def _doc(doc_id: str, filename: str, status: DocumentStatus = DocumentStatus.PRO
 
 def test_reindex_documents_sequentially_processes_one_by_one_and_isolates_failures(monkeypatch):
     docs = [
-        _doc("doc-1", "finanzas.md"),
+        _doc("doc-1", "documento_a.md"),
         _doc("doc-2", "corrupto.pdf"),
-        _doc("doc-3", "politica.md"),
+        _doc("doc-3", "manual_b.md"),
     ]
 
     class _FakeReader:

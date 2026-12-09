@@ -16,6 +16,35 @@ class SearchSimilarChunks:
         self._limit = limit
         self._min_score = min_score
 
+    def _call_search_similar(
+        self,
+        *,
+        query_vector: list[float],
+        limit: int,
+        document_ids: list[str] | None,
+        query_text: str,
+        per_doc_limit: int | None = None,
+    ) -> list[SearchResult]:
+        if per_doc_limit is not None:
+            try:
+                return self._vector_repository.search_similar(
+                    query_vector=query_vector,
+                    limit=limit,
+                    min_score=self._min_score,
+                    document_ids=document_ids,
+                    query_text=query_text,
+                    per_doc_limit=per_doc_limit,
+                )
+            except TypeError:
+                pass
+        return self._vector_repository.search_similar(
+            query_vector=query_vector,
+            limit=limit,
+            min_score=self._min_score,
+            document_ids=document_ids,
+            query_text=query_text,
+        )
+
     def execute(
         self,
         question: str,
@@ -25,39 +54,38 @@ class SearchSimilarChunks:
         query_vector = self._embedding_provider.embed_text(question)
         unique_doc_ids = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
 
-        if len(unique_doc_ids) >= 2:
-            resolved_per_doc = (
+        if len(unique_doc_ids) == 1:
+            effective_limit = (
                 max(1, per_doc_limit)
                 if isinstance(per_doc_limit, int) and per_doc_limit > 0
-                else max(3, min(self._limit, 5))
+                else self._limit
             )
-            combined: list[SearchResult] = []
-            seen_chunks: set[str] = set()
-            for doc_id in unique_doc_ids:
-                doc_hits = self._vector_repository.search_similar(
-                    query_vector=query_vector,
-                    limit=resolved_per_doc,
-                    min_score=self._min_score,
-                    document_ids=[doc_id],
-                    query_text=question,
-                )
-                for hit in doc_hits:
-                    if hit.chunk_id not in seen_chunks:
-                        seen_chunks.add(hit.chunk_id)
-                        combined.append(hit)
-            return combined
+            return self._call_search_similar(
+                query_vector=query_vector,
+                limit=effective_limit,
+                document_ids=unique_doc_ids,
+                query_text=question,
+            )
 
-        effective_limit = (
+        # Both explicit multi-document scope (>=2 docs) and global scope ("Todos los documentos")
+        # execute in ONE single SQL window-partitioned query (ROW_NUMBER() OVER (PARTITION BY document_id))
+        # so a single long file cannot starve other relevant documents and 50+ doc libraries incur zero N+1 loops.
+        resolved_per_doc = (
             max(1, per_doc_limit)
             if isinstance(per_doc_limit, int) and per_doc_limit > 0
-            else (self._limit if unique_doc_ids else max(self._limit * 2, 8))
+            else max(3, min(self._limit, 4))
         )
-        return self._vector_repository.search_similar(
+        effective_limit = max(
+            self._limit * 3,
+            len(unique_doc_ids) * resolved_per_doc,
+            16,
+        )
+        return self._call_search_similar(
             query_vector=query_vector,
             limit=effective_limit,
-            min_score=self._min_score,
             document_ids=unique_doc_ids or None,
             query_text=question,
+            per_doc_limit=resolved_per_doc,
         )
 
     def execute_batch(
@@ -78,15 +106,17 @@ class SearchSimilarChunks:
         else:
             vectors = [self._embedding_provider.embed_text(q) for q in cleaned_queries]
 
-        limit = max(1, per_query_limit)
+        per_doc_cap = max(1, per_query_limit)
+        use_partition = len(unique_doc_ids) != 1
+        total_limit = max(per_doc_cap * max(len(unique_doc_ids), 4), per_doc_cap) if use_partition else per_doc_cap
         grouped_results: list[list[SearchResult]] = []
         for query_text, query_vector in zip(cleaned_queries, vectors, strict=False):
-            hits = self._vector_repository.search_similar(
+            hits = self._call_search_similar(
                 query_vector=query_vector,
-                limit=limit,
-                min_score=self._min_score,
+                limit=total_limit,
                 document_ids=unique_doc_ids or None,
                 query_text=query_text,
+                per_doc_limit=per_doc_cap if use_partition else None,
             )
             grouped_results.append(hits)
         return grouped_results
@@ -117,12 +147,20 @@ class SearchSimilarChunks:
             return []
         return lister(limit=limit)
 
-    def get_key_fact_chunks(
+    def get_structured_chunks(
         self,
         document_ids: list[str],
         limit_per_document: int = 6,
+        query_text: str | None = None,
     ) -> list[SearchResult]:
-        fetcher = getattr(self._vector_repository, "get_key_fact_chunks", None)
+        fetcher = getattr(self._vector_repository, "get_structured_chunks", None)
         if not callable(fetcher):
             return []
-        return fetcher(document_ids=document_ids, limit_per_document=limit_per_document)
+        try:
+            return fetcher(
+                document_ids=document_ids,
+                limit_per_document=limit_per_document,
+                query_text=query_text,
+            )
+        except TypeError:
+            return fetcher(document_ids=document_ids, limit_per_document=limit_per_document)
