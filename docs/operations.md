@@ -107,12 +107,16 @@ Para habilitar el nivel **Equilibrado con OCR y tablas (`basic`)** en un servido
 
 ```bash
 # 1. Aplicar de forma idempotente el permiso mínimo de lectura no sensible para embedding_runtime
-docker compose --env-file .env -f docker/docker-compose.yml run --rm --no-deps embedding-db-role
+docker compose --env-file .env -f compose.yaml run --rm --no-deps embedding-db-role
 
-# 2. Predescargar una sola vez los pesos ONNX locales (~0.8 GB) en el volumen persistente mineru_models
-#    sobrescribiendo temporalmente MINERU_MODEL_SOURCE=huggingface para evitar conflicto con local:
-docker compose --env-file .env -f docker/docker-compose.yml exec \
+# 2. Predescargar una sola vez los pesos ONNX locales (~0.8 GB) en el volumen persistente mineru_models,
+#    sobrescribiendo temporalmente MINERU_MODEL_SOURCE=huggingface y redirigiendo las cachés dentro de /app/mineru_home:
+docker compose --env-file .env -f compose.yaml exec \
   -e MINERU_MODEL_SOURCE=huggingface \
+  -e HOME=/app/mineru_home \
+  -e XDG_CACHE_HOME=/app/mineru_home/.cache \
+  -e HF_HOME=/app/mineru_home/.cache/huggingface \
+  -e HF_XET_CACHE=/app/mineru_home/.cache/huggingface/xet \
   rag-document-embedding-service \
   mineru-kit models download --tier basic --small-backend onnx --source huggingface
 ```

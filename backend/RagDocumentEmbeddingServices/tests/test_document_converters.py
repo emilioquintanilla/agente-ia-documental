@@ -20,10 +20,12 @@ from app.infrastructure.converters.mineru_converter import (
     build_mineru_command,
     build_mineru_env,
     resolve_effective_tier,
+    strip_embedded_images,
 )
 from app.infrastructure.converters.pass_through_converter import PassThroughConverter
 from app.infrastructure.database.repositories.parser_settings_reader_pg import ParserSettingsReaderPg
 from app.interfaces.api.v1.form_utils import detect_mime_type
+from app.shared.constants import MAX_EXTRACTED_CHARACTERS
 from app.shared.errors import ExtractionError
 
 
@@ -51,12 +53,13 @@ def test_pass_through_converter_handles_markdown_and_plain_text_directly(tmp_pat
     assert "Texto plano sintetico." in txt_out
 
 
-def test_mineru_env_enforces_local_only_and_memory_controls() -> None:
+def test_mineru_env_enforces_local_only_cache_paths_and_memory_controls() -> None:
     env = build_mineru_env(
         mineru_home="/app/mineru_home",
         model_source="local",
         base_env={
             "PATH": "/usr/bin",
+            "HOME": "/home/embedding",
             "MINERU_API_KEY": "secret-should-be-stripped",
             "MINERU_API_URL": "https://remote.invalid",
             "MINERU_REMOTE_URL": "https://remote.invalid",
@@ -65,6 +68,10 @@ def test_mineru_env_enforces_local_only_and_memory_controls() -> None:
     assert "MINERU_API_KEY" not in env
     assert "MINERU_API_URL" not in env
     assert "MINERU_REMOTE_URL" not in env
+    assert env["HOME"] == "/app/mineru_home"
+    assert env["XDG_CACHE_HOME"] == "/app/mineru_home/.cache"
+    assert env["HF_HOME"] == "/app/mineru_home/.cache/huggingface"
+    assert env["HF_XET_CACHE"] == "/app/mineru_home/.cache/huggingface/xet"
     assert env["MINERU_HOME"] == "/app/mineru_home"
     assert env["MINERU_MODEL_SOURCE"] == "local"
     assert env["MINERU_MALLOC_TRIM"] == "1"
@@ -170,6 +177,83 @@ def test_mineru_converter_pdf_basic_falls_back_safely_to_local_flash_when_models
     assert invocations[1][invocations[1].index("--ocr-mode") + 1] == "txt"
     assert all("--remote" not in cmd for cmd in invocations)
     assert any("falling back safely to local 'flash'" in rec.message for rec in caplog.records)
+
+
+def test_mineru_converter_strips_massive_base64_images_and_preserves_text_and_tables(tmp_path: Path) -> None:
+    pdf_file = tmp_path / "folleto_sintetico.pdf"
+    pdf_file.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    giant_b64_png = "A" * (MAX_EXTRACTED_CHARACTERS // 2 + 50_000)
+    giant_b64_jpg = "B" * (MAX_EXTRACTED_CHARACTERS // 2 + 50_000)
+    raw_markdown = (
+        "# Documento Sintetico A\n\n"
+        "Resumen operativo de cuatro paginas.\n\n"
+        f"![Figura 1](data:image/png;base64,{giant_b64_png})\n\n"
+        "| Campo | Valor |\n"
+        "| --- | --- |\n"
+        "| Codigo | DOC-001 |\n"
+        "| Plazo | 30 dias |\n\n"
+        f'<img alt="Foto 2" src="data:image/jpeg;base64,{giant_b64_jpg}" />\n\n'
+        "Residual: data:image/webp;base64,UklGRhIAAABXRUJQVlA4\n\n"
+        "## Conclusion\n\n"
+        "Texto final conservado intacto."
+    )
+    assert len(raw_markdown) > MAX_EXTRACTED_CHARACTERS
+
+    def fake_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+        out_path = Path(cmd[cmd.index("-o") + 1])
+        out_path.write_text(raw_markdown, encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    converter = MinerUConverter(default_tier="flash", max_tier="basic", runner=fake_runner)
+    result = converter.convert(str(pdf_file), PDF_MIME_TYPE, tier="flash")
+
+    assert "data:image/" not in result
+    assert "<img" not in result
+    assert "# Documento Sintetico A" in result
+    assert "| Codigo | DOC-001 |" in result
+    assert "| Plazo | 30 dias |" in result
+    assert "## Conclusion" in result
+    assert "Texto final conservado intacto." in result
+    assert len(result) < 500
+
+
+def test_mineru_converter_rejects_real_text_exceeding_limit_and_logs_numeric_counts_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    pdf_file = tmp_path / "manual_extenso.pdf"
+    pdf_file.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    sentinel_phrase = "CONFIDENTIAL_SENTINEL_MUST_NOT_APPEAR_IN_LOGS"
+    oversized_text = f"{sentinel_phrase}\n" + ("x" * (MAX_EXTRACTED_CHARACTERS + 25))
+    raw_markdown = f"![Logo](data:image/png;base64,AAAA)\n\n{oversized_text}"
+
+    def fake_runner(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+        out_path = Path(cmd[cmd.index("-o") + 1])
+        out_path.write_text(raw_markdown, encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    converter = MinerUConverter(default_tier="flash", max_tier="basic", runner=fake_runner)
+    with caplog.at_level("WARNING"):
+        with pytest.raises(ExtractionError, match="extracted text limit"):
+            converter.convert(str(pdf_file), PDF_MIME_TYPE, tier="flash")
+
+    warnings = [rec.message for rec in caplog.records if rec.levelname == "WARNING"]
+    assert any("raw_chars=" in msg and "sanitized_chars=" in msg for msg in warnings)
+    assert all(sentinel_phrase not in msg for msg in warnings)
+
+
+def test_strip_embedded_images_handles_reference_style_and_plain_markdown() -> None:
+    plain = "# Titulo\n\nParrafo sin imagenes."
+    assert strip_embedded_images(plain) == plain
+
+    with_ref = (
+        "# Seccion 2\n\n"
+        "[img1]: data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==\n\n"
+        "Parrafo preservado."
+    )
+    cleaned = strip_embedded_images(with_ref)
+    assert "data:image/" not in cleaned
+    assert "# Seccion 2" in cleaned
+    assert "Parrafo preservado." in cleaned
 
 
 def test_mineru_converter_raises_extraction_error_on_timeout(tmp_path: Path) -> None:
