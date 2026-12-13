@@ -151,3 +151,53 @@ def test_comparative_and_evaluation_modes_apply_safe_3800_token_floor_and_catalo
     assert "[Fuente 2]" not in user_msg
     assert "lista numerada consecutiva real (1., 2., 3., 4.)" in comp_sys
     assert "subviñetas indentadas" in comp_sys
+    assert "máximo de 4 a 6 columnas" in comp_sys
+    assert "máximo 1 a 2 líneas cortas por celda" in comp_sys
+    assert "PROHIBIDO volcar listas extensas" in comp_sys
+    assert "sin inventar badges [Fuente N] inexistentes" in comp_sys
+
+
+def test_document_profiles_block_respects_budget_and_separates_from_numbered_context(provider_factory):
+    from app.domain.embeddings import DocumentProfileRecord
+    from app.infrastructure.ai.llm_provider_groq import MAX_PROFILE_PROMPT_CHARS, MAX_PROFILE_PROMPT_DOCS
+
+    provider, requests = provider_factory(lambda _: httpx.Response(200, json=completion([{
+        "index": 0, "finish_reason": "stop",
+        "message": {"role": "assistant", "content": "| Documento | Plazo |\n| --- | --- |\n| Doc 1 | 15 días [Fuente 1] |"},
+    }])))
+    profiles = [
+        DocumentProfileRecord(
+            document_id=f"doc-{idx}",
+            filename=f"Documento_{idx}.md",
+            profile={
+                "schema_version": 1,
+                "official_title": f"Manual Técnico {idx}",
+                "document_type": "manual",
+                "executive_summary": f"Resumen sintético del documento {idx} con especificaciones verificables. " * 4,
+                "key_attributes": {
+                    "Plazo": f"{10 + idx} días",
+                    "Soporte": "24/7",
+                    "Vigencia": "12 meses",
+                },
+                "main_sections": ["1. Alcance", "2. Requisitos", "3. Operación"],
+            },
+        )
+        for idx in range(1, 15)
+    ]
+
+    provider.answer_with_context(
+        "Compara los documentos en una tabla compacta",
+        CONTEXT,
+        mode="comparative",
+        document_profiles=profiles,
+    )
+    payload = json.loads(requests[0].content)
+    user_msg = payload["messages"][1]["content"]
+    assert "<document_profiles>" in user_msg
+    assert user_msg.index("<document_profiles>") < user_msg.index("<document_context>")
+    # Never numbers profiles as [Fuente N] beyond existing <document_context> entries.
+    assert "[Fuente 2]" not in user_msg
+    # Strictly enforces bounded doc count and char cap even when 14 profiles are passed.
+    profiles_section = user_msg.split("<document_profiles>", 1)[1].split("</document_profiles>", 1)[0]
+    assert profiles_section.count("- Documento:") <= MAX_PROFILE_PROMPT_DOCS
+    assert len(profiles_section) <= MAX_PROFILE_PROMPT_CHARS + 300

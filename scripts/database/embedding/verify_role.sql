@@ -12,6 +12,7 @@ BEGIN
        OR has_table_privilege(current_user, 'public.documents', 'DELETE')
        OR has_column_privilege(current_user, 'public.documents', 'owner_user_id', 'UPDATE')
        OR has_column_privilege(current_user, 'public.documents', 'storage_path', 'UPDATE')
+       OR has_column_privilege(current_user, 'public.documents', 'metadata', 'UPDATE')
        OR has_any_column_privilege(current_user, 'public.document_embeddings', 'UPDATE') THEN
         RAISE EXCEPTION 'embedding_runtime exceeds its permissions';
     END IF;
@@ -21,7 +22,10 @@ BEGIN
     PERFORM document_id FROM public.documents WHERE document_id = fixture_id FOR NO KEY UPDATE NOWAIT;
     INSERT INTO public.document_embeddings (document_id, chunk_index, chunk_content, embedding)
     VALUES (fixture_id, 0, 'Synthetic chunk', array_fill(1.0::real, ARRAY[384])::vector);
-    UPDATE public.documents SET status = 'PROCESSED' WHERE document_id = fixture_id;
+    UPDATE public.documents
+    SET status = 'PROCESSED',
+        document_profile = '{"schema_version": 1, "official_title": "Synthetic"}'::jsonb
+    WHERE document_id = fixture_id;
     DELETE FROM public.document_embeddings WHERE document_id = fixture_id;
 END
 $$;

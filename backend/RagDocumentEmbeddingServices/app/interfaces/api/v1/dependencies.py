@@ -8,6 +8,7 @@ from app.application.documents.use_cases.upload_document import UploadDocument
 from app.application.embeddings.use_cases.create_document_embeddings import CreateDocumentEmbeddings
 from app.config.database import get_session
 from app.config.settings import Settings, get_settings
+from app.infrastructure.ai.document_profile_generator import GroqDocumentProfileGenerator
 from app.infrastructure.ai.embedding_provider_local import MODEL_NAME, LocalEmbeddingProvider
 from app.infrastructure.database.repositories.document_reader_pg import DocumentReaderPg
 from app.infrastructure.database.repositories.document_writer_pg import DocumentWriterPg
@@ -42,6 +43,12 @@ def build_ingest_existing_document(session: Session, settings: Settings) -> Inge
     document_writer = DocumentWriterPg(session)
     vector_repository = VectorRepositoryPgVector(session)
     embedding_provider = build_embedding_provider()
+    profile_generator = GroqDocumentProfileGenerator(
+        api_key=settings.groq_api_key,
+        model=settings.groq_chat_model,
+        enabled=settings.document_profile_enabled,
+        timeout_seconds=settings.document_profile_timeout_seconds,
+    )
     extractors = [
         PdfExtractor(),
         DocxExtractor(),
@@ -64,6 +71,7 @@ def build_ingest_existing_document(session: Session, settings: Settings) -> Inge
             chunk_overlap=settings.chunk_overlap,
             embedding_model=MODEL_NAME,
         ),
+        profile_generator=profile_generator,
     )
 
 

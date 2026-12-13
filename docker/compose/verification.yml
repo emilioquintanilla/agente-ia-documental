@@ -27,6 +27,7 @@ services:
     container_name: !reset null
     ports: !reset []
     environment:
+      GROQ_API_KEY: ""
       OMP_NUM_THREADS: "2"
       MKL_NUM_THREADS: "2"
     volumes: !override

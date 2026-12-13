@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from app.domain.embeddings import SearchResult
+from app.domain.embeddings import DocumentProfileRecord, SearchResult
 
 
 class VectorRepository(Protocol):
@@ -41,4 +41,11 @@ class VectorRepository(Protocol):
         limit_per_document: int = 6,
         query_text: str | None = None,
     ) -> list[SearchResult]:
+        ...
+
+    def get_document_profiles(
+        self,
+        document_ids: list[str] | None = None,
+        limit: int = 24,
+    ) -> list[DocumentProfileRecord]:
         ...

@@ -127,6 +127,10 @@ services:
       AUTH_JWT_PUBLIC_KEY_PATH: /app/auth_keys/public.pem
       AUTH_JWT_ALGORITHM: RS256
       AUTH_IDENTITY_URL: http://auth-service:8001/api/users/me/
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_CHAT_MODEL: ${GROQ_CHAT_MODEL:-openai/gpt-oss-20b}
+      DOCUMENT_PROFILE_ENABLED: ${DOCUMENT_PROFILE_ENABLED:-true}
+      DOCUMENT_PROFILE_TIMEOUT_SECONDS: ${DOCUMENT_PROFILE_TIMEOUT_SECONDS:-25}
     ports:
       - "127.0.0.1:8003:8000"
     volumes:

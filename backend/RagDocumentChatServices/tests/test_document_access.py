@@ -325,3 +325,53 @@ def test_history_prefers_conversation_messages_and_enforces_owner_isolation(sess
 
     foreign_history = ChatHistoryRepositoryPg(session, {"user_id": actor + 2})
     assert foreign_history.get_user_history(conversation_id, limit=8) == []
+
+
+def test_document_profiles_respect_access_filter_and_rag_chat_runtime_role(session):
+    tenant = uuid4().hex
+    actor = uuid4().int % (2**60) + 1
+    owned_doc = uuid4().hex
+    null_profile_doc = uuid4().hex
+    foreign_doc = uuid4().hex
+
+    session.execute(text("INSERT INTO tenants (tenant_id, name) VALUES (:tenant, 'Synthetic')"), {"tenant": tenant})
+    profile_payload = json.dumps(
+        {
+            "schema_version": 1,
+            "official_title": "Documento Sintético A",
+            "document_type": "manual",
+            "executive_summary": "Resumen sintético verificado.",
+            "key_attributes": {"Plazo": "15 días"},
+            "main_sections": ["1. Alcance"],
+        }
+    )
+    session.execute(
+        text(
+            """
+            INSERT INTO documents (document_id, tenant_id, owner_user_id, filename, storage_path, mime_type, metadata, document_profile)
+            VALUES
+                (:owned, :tenant, :actor, 'Documento_A.md', 'Documento_A.md', 'text/markdown',
+                 '{"original_filename":"Documento_A.md"}'::jsonb, CAST(:profile AS jsonb)),
+                (:null_doc, :tenant, :actor, 'Manual_B.md', 'Manual_B.md', 'text/markdown',
+                 '{"original_filename":"Manual_B.md"}'::jsonb, NULL),
+                (:foreign, :tenant, :other, 'Privado_C.md', 'Privado_C.md', 'text/markdown',
+                 '{"original_filename":"Privado_C.md"}'::jsonb, CAST(:profile AS jsonb))
+            """
+        ),
+        {
+            "owned": owned_doc,
+            "null_doc": null_profile_doc,
+            "foreign": foreign_doc,
+            "tenant": tenant,
+            "actor": str(actor),
+            "other": str(actor + 1),
+            "profile": profile_payload,
+        },
+    )
+    session.execute(text("SET LOCAL ROLE rag_chat_runtime"))
+
+    repo = VectorRepositoryPgVector(session, {"user_id": actor})
+    records = repo.get_document_profiles(document_ids=[owned_doc, null_profile_doc, foreign_doc], limit=10)
+    assert [r.document_id for r in records] == [owned_doc]
+    assert records[0].filename == "Documento_A.md"
+    assert records[0].profile["official_title"] == "Documento Sintético A"

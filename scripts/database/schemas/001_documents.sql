@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS documents (
     mime_type TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'PENDING',
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    document_profile JSONB,
     processing_error TEXT,
     processed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -33,7 +34,8 @@ ALTER TABLE documents
     ADD COLUMN IF NOT EXISTS requires_rejection BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS requires_signature BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS allow_download BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+    ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS document_profile JSONB;
 
 UPDATE documents
 SET

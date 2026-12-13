@@ -73,9 +73,18 @@ class OpenAICompatibleLLMProvider(GroqLLMProvider):
         context: list[SearchResult],
         history: list[ChatMessage] | None = None,
         mode: str = "qa",
+        catalog_documents: list[str] | None = None,
+        document_profiles: list | None = None,
     ) -> str:
         try:
-            return super().answer_with_context(question, context, history=history, mode=mode)
+            return super().answer_with_context(
+                question,
+                context,
+                history=history,
+                mode=mode,
+                catalog_documents=catalog_documents,
+                document_profiles=document_profiles,
+            )
         except (APITimeoutError, AuthenticationError, RateLimitError, APIError) as exc:
             raise ExternalServiceError("Error al consultar el proveedor OpenAI-compatible.") from exc
 

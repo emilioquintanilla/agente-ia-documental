@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     auth_jwt_algorithm: str = "RS256"
     auth_identity_url: str = "http://127.0.0.1:8001/api/users/me/"
 
+    groq_api_key: str = ""
+    groq_chat_model: str = "openai/gpt-oss-20b"
+    document_profile_enabled: bool = True
+    document_profile_timeout_seconds: int = Field(default=25, gt=0)
+
     @model_validator(mode="after")
     def validate_chunk_overlap(self):
         if self.chunk_overlap >= self.max_chunk_size:

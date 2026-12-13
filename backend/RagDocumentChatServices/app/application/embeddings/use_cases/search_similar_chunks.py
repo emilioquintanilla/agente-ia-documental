@@ -164,3 +164,13 @@ class SearchSimilarChunks:
             )
         except TypeError:
             return fetcher(document_ids=document_ids, limit_per_document=limit_per_document)
+
+    def get_document_profiles(
+        self,
+        document_ids: list[str] | None = None,
+        limit: int = 24,
+    ) -> list:
+        fetcher = getattr(self._vector_repository, "get_document_profiles", None)
+        if not callable(fetcher):
+            return []
+        return fetcher(document_ids=document_ids, limit=limit)
