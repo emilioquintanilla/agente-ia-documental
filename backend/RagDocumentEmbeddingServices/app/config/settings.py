@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     document_profile_enabled: bool = True
     document_profile_timeout_seconds: int = Field(default=25, gt=0)
 
+    document_parser_engine: str = "mineru"
+    document_parser_default_tier: str = "flash"
+    document_parser_max_tier: str = "basic"
+    document_parser_timeout_seconds: int = Field(default=300, gt=0)
+    mineru_home: str = "/app/mineru_home"
+    mineru_model_source: str = "local"
+
     @model_validator(mode="after")
     def validate_chunk_overlap(self):
         if self.chunk_overlap >= self.max_chunk_size:

@@ -253,3 +253,57 @@ export function testOllamaConnection(authClient: MaybeClient, model?: string) {
     },
   );
 }
+
+export type DocumentParserTier = "flash" | "basic" | "standard";
+
+export interface DocumentParserOption {
+  id: DocumentParserTier;
+  label: string;
+  description: string;
+  available: boolean;
+  locked_reason: string | null;
+}
+
+export interface DocumentParserSettings {
+  provider: string;
+  engine: string;
+  tier: DocumentParserTier;
+  configured_tier: DocumentParserTier;
+  default_tier: DocumentParserTier;
+  max_tier: DocumentParserTier;
+  office_tier: string;
+  options: DocumentParserOption[];
+  updated_at: string | null;
+}
+
+export async function getDocumentParserSettings(
+  authClient: MaybeClient,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<DocumentParserSettings> {
+  const raw = await requireClient(authClient)<DocumentParserSettings>(
+    "/api/integrations/document-parser/",
+    { method: "GET", ...(signal ? { signal } : {}) },
+  );
+  return {
+    ...raw,
+    options: Array.isArray(raw?.options) ? raw.options : [],
+  };
+}
+
+export async function patchDocumentParserSettings(
+  authClient: MaybeClient,
+  tier: DocumentParserTier,
+): Promise<DocumentParserSettings> {
+  const raw = await requireClient(authClient)<DocumentParserSettings>(
+    "/api/integrations/document-parser/",
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier }),
+    },
+  );
+  return {
+    ...raw,
+    options: Array.isArray(raw?.options) ? raw.options : [],
+  };
+}

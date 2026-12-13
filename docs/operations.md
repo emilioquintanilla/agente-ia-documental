@@ -16,6 +16,7 @@ La instalación soportada usa Docker Compose desde la raíz (`docker compose up 
 | `STUDIO_ENABLED`, `STUDIO_DB_PASSWORD` | Knowledge Studio es opcional y arranca deshabilitado (`STUDIO_ENABLED=false`). Levántalo con el overlay `docker/compose/studio.yml` (`--profile studio`) y su rol mínimo `studio_runtime`. En la web se accede en `/studio`, la auditoría administrativa en `/admin/audit` y la configuración de IA en `/settings/ai`. |
 | `AGENTS_ENABLED`, `CODE_MODE_ENABLED`, `AGENT_DB_PASSWORD` | Orquestación agéntica (`--profile agents`, puerto `8019`, esquema `agents.*`) y sandbox Code Mode (`--profile code-mode`, red interna `code_sandbox_net` sin salida a internet). Deshabilitados por defecto sin impacto en el stack base. Consulta [ADR-006](ADR_AGENT_ORCHESTRATOR.md) y [ADR-007](ADR_CODE_MODE_SANDBOX.md). |
 | `OLLAMA_HOST_PORT` | Overlay opcional `docker/compose/ollama.yml` (`--profile local-llm`) para proveedores OpenAI-compatible locales en loopback. |
+| `DOCUMENT_PARSER_DEFAULT_TIER`, `DOCUMENT_PARSER_MAX_TIER`, `MINERU_MODEL_SOURCE` | Conversión local de PDF y Office con **MinerU 4.x** (100 % local, sin envío remoto). Por defecto arranca en `DOCUMENT_PARSER_DEFAULT_TIER=flash` con candado `DOCUMENT_PARSER_MAX_TIER=basic` y `MINERU_MODEL_SOURCE=local`, administrable desde `/settings/ai`. Los pesos locales del nivel `basic` (~0.8 GB) se conservan en el volumen persistente `mineru_models` (`/app/mineru_home`). |
 | `POSTGRES_DATA_VOLUME` | Selecciona el volumen PostgreSQL tras una restauración. El valor predeterminado conserva el nombre asociado al proyecto de Compose. |
 
 Consulta la plantilla de entorno y los contratos para las contraseñas por rol, CORS, pools y montajes. [Plantilla de entorno](../.env.example) · [Mapa de servicios](architecture.md#mapa-de-servicios) · [OAuth de Google Drive](../backend/GoogleDriveImportServices/README.md)
@@ -97,6 +98,26 @@ Con el stack de desarrollo activo y una clave de Groq, la prueba de PowerShell 7
 ```
 
 Para desarrollar sin Compose, consulta el README del servicio y configura el rol de base de datos y, cuando corresponda, `AUTH_JWT_PUBLIC_KEY_PATH` y `AUTH_IDENTITY_URL` con Auth activo. Para desarrollar solo la interfaz, ejecuta `npm ci` y `npm run dev` desde `frontend/`. En Linux/macOS (o WSL/Git Bash), el [Makefile](../Makefile) incluye `make up`, `make check-compose` y `make eval-rag` para arrancar, validar la configuración y evaluar el corpus local. El modo HTTP del [evaluador RAG](../scripts/eval/run_eval_real.py) requiere una instancia sintética con el corpus cargado y nombres de archivo únicos. [Mapa de servicios](architecture.md#mapa-de-servicios) · [Frontend](../frontend/README.md)
+
+### Conversión local PDF/Office con MinerU 4.x (predescarga única de modelos `basic`)
+
+El servicio de ingesta arranca por defecto en modo `DOCUMENT_PARSER_DEFAULT_TIER=flash` con `MINERU_MODEL_SOURCE=local` y candado `DOCUMENT_PARSER_MAX_TIER=basic`, de modo que `.md`/`.txt` entran directo y `.docx`/`.xlsx`/`.pptx`/PDFs digitales funcionan sin descargar pesos adicionales.
+
+Para habilitar el nivel **Equilibrado con OCR y tablas (`basic`)** en un servidor existente (p. ej. AWS Lightsail 4 GB RAM):
+
+```bash
+# 1. Aplicar de forma idempotente el permiso mínimo de lectura no sensible para embedding_runtime
+docker compose --env-file .env -f docker/docker-compose.yml run --rm --no-deps embedding-db-role
+
+# 2. Predescargar una sola vez los pesos ONNX locales (~0.8 GB) en el volumen persistente mineru_models
+#    sobrescribiendo temporalmente MINERU_MODEL_SOURCE=huggingface para evitar conflicto con local:
+docker compose --env-file .env -f docker/docker-compose.yml exec \
+  -e MINERU_MODEL_SOURCE=huggingface \
+  rag-document-embedding-service \
+  mineru-kit models download --tier basic --small-backend onnx --source huggingface
+```
+
+Luego activa **Equilibrado con OCR y tablas (`basic`)** desde **Configuración de IA (`/settings/ai`)** sin editar `.env` ni reiniciar contenedores. Si los pesos locales no estuvieran presentes aún, el worker aplica un respaldo seguro a `flash` local (`--ocr-mode txt`) registrando un `WARNING` en logs y nunca envía documentos a servidores remotos.
 
 ## Resiliencia, solución de problemas y desinstalación segura
 
