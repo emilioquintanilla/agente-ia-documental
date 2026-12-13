@@ -26,8 +26,8 @@ BEGIN
 
     PERFORM tenant_id, provider, status, config FROM public.tenant_integrations LIMIT 1;
 
-    INSERT INTO public.documents (filename, storage_path, mime_type)
-    VALUES ('fixture.txt', 'fixture.txt', 'text/plain') RETURNING document_id INTO fixture_id;
+    INSERT INTO public.documents (filename, storage_path, mime_type, extracted_markdown, markdown_edited_manually, markdown_updated_at)
+    VALUES ('fixture.txt', 'fixture.txt', 'text/plain', NULL, FALSE, NULL) RETURNING document_id INTO fixture_id;
     PERFORM document_id, extracted_markdown, markdown_edited_manually, markdown_updated_at
     FROM public.documents WHERE document_id = fixture_id FOR NO KEY UPDATE NOWAIT;
     INSERT INTO public.document_embeddings (document_id, chunk_index, chunk_content, embedding)

@@ -27,7 +27,9 @@ GRANT SELECT (document_id, tenant_id, owner_user_id, owner_area_id, created_by_u
               extracted_markdown, markdown_edited_manually, markdown_updated_at,
               processing_error, processed_at, created_at, updated_at),
     INSERT (tenant_id, owner_user_id, owner_area_id, created_by_user_id, filename,
-            storage_path, mime_type, status, metadata, processing_error, processed_at),
+            storage_path, mime_type, status, metadata,
+            extracted_markdown, markdown_edited_manually, markdown_updated_at,
+            processing_error, processed_at),
     UPDATE (status, document_profile, extracted_markdown, markdown_edited_manually, markdown_updated_at,
             processing_error, processed_at, updated_at)
     ON public.documents TO embedding_runtime;
