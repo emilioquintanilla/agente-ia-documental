@@ -1,7 +1,7 @@
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import type {
+  DocumentIssueItem,
   DocumentItem,
-  DocumentPreview,
   Folder as FolderItem,
 } from "@/entities/document/model/types.ts";
 import type {
@@ -30,16 +30,20 @@ import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
 import { toError } from "@/shared/lib/errors.ts";
 import { formatDate } from "@/shared/utils/format.ts";
 import {
+  AlertTriangle,
   Bell,
   Check,
   Cloud,
+  Eye,
   FileText,
   Folder,
   LayoutGrid,
   List,
   Plus,
+  RefreshCw,
   Send,
   Star,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -60,8 +64,8 @@ import {
   cancelAssignment,
   deleteDocument,
   downloadDocument,
-  getDocumentPreview,
   listAssignedToMe,
+  listDocumentIssues,
   listManagedByMe,
   listNotifications,
   markNotificationRead,
@@ -94,7 +98,10 @@ import {
 import { listUsers } from "@/features/auth/api/user-management.api";
 import { LibraryPagination } from "@/features/document-library/ui/LibraryPagination.tsx";
 import { waitForDocumentProcessed } from "@/features/documents/api/document-status.poller";
-import { uploadDocument } from "@/features/documents/api/document.api";
+import {
+  reprocessDocument,
+  uploadDocument,
+} from "@/features/documents/api/document.api";
 import { isDocumentProcessed } from "@/features/documents/lib/document-status.ts";
 import {
   isConvertibleOfficeOrPdfFile,
@@ -136,11 +143,12 @@ export function DocumentSearchPage({
   const library = useDocumentLibrary(documentLibraryClient, search.documents);
   const transfers = useTransfers(documentTransferClient);
   const [sidebarOpen, setSidebarOpen] = useSidebarState();
-  const [preview, setPreview] = useState<
-    (DocumentPreview & { document: DocumentItem }) | null
-  >(null);
+  const [viewerDocument, setViewerDocument] = useState<DocumentItem | null>(
+    null,
+  );
   const [actionError, setActionError] = useState("");
   const [uploadStatus, setUploadStatus] = useState("");
+  const [retryingIssueId, setRetryingIssueId] = useState<string | null>(null);
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [deleteModal, setDeleteModal] = useState<{
     open: boolean;
@@ -169,11 +177,14 @@ export function DocumentSearchPage({
     documentAccessClient,
     listNotifications,
   );
+  const issues = useWorkflowList(documentAccessClient, listDocumentIssues);
   const assignedDocuments = assigned.items;
   const managedDocuments = managed.items;
   const notifications = notificationList.items;
+  const issueDocuments = issues.items;
   const [viewMode, setViewMode] = useState("grid");
   const [showRecent, setShowRecent] = useState(false);
+  const [showIssues, setShowIssues] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const drive = useDriveConnection(googleDriveImportClient, profileSessionKey);
   const driveConnection = drive.connection;
@@ -212,9 +223,8 @@ export function DocumentSearchPage({
     window.addEventListener("blandskron:open-transfers", openTransfers);
     return () => {
       window.removeEventListener("blandskron:open-transfers", openTransfers);
-      if (preview?.url) URL.revokeObjectURL(preview.url);
     };
-  }, [preview?.url]);
+  }, []);
 
   useEffect(() => {
     if (!canAssignDocuments) return;
@@ -317,11 +327,15 @@ export function DocumentSearchPage({
         poll: (id) => waitForDocumentProcessed(documentClient, id),
         isProcessed: isDocumentProcessed,
       });
-      await search.runSearch();
-      await library.refreshLibrary();
+      await Promise.all([
+        search.runSearch(),
+        library.refreshLibrary(),
+        issues.reload(),
+      ]);
     } catch (caughtError) {
       const err = toError(caughtError);
       setActionError(err.message);
+      await issues.reload();
     } finally {
       setUploadStatus("");
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -366,17 +380,28 @@ export function DocumentSearchPage({
     onNavigate?.(appRoutes.chat);
   }
 
-  async function previewDocument(document: DocumentItem) {
+  function previewDocument(document: DocumentItem) {
     setActionError("");
-    if (preview?.url) URL.revokeObjectURL(preview.url);
+    setViewerDocument(document);
+  }
+
+  async function handleRetryIssue(issue: DocumentIssueItem) {
+    if (retryingIssueId) return;
+    setActionError("");
+    setRetryingIssueId(issue.documentId);
     try {
-      setPreview({
-        ...(await getDocumentPreview(documentAccessClient, document)),
-        document,
-      });
+      await reprocessDocument(documentClient, issue.documentId);
+      await Promise.all([
+        issues.reload(),
+        search.runSearch(),
+        library.refreshLibrary(),
+      ]);
     } catch (caughtError) {
       const requestError = toError(caughtError);
       setActionError(requestError.message);
+      await issues.reload();
+    } finally {
+      setRetryingIssueId(null);
     }
   }
 
@@ -423,8 +448,11 @@ export function DocumentSearchPage({
         documentAccessClient,
         deleteModal.document.documentId,
       );
-      await search.runSearch();
-      await library.refreshLibrary();
+      await Promise.all([
+        search.runSearch(),
+        library.refreshLibrary(),
+        issues.reload(),
+      ]);
       closeDeleteModal();
     } catch (caughtError) {
       const requestError = toError(caughtError);
@@ -511,8 +539,7 @@ export function DocumentSearchPage({
   }
 
   function closePreview() {
-    if (preview?.url) URL.revokeObjectURL(preview.url);
-    setPreview(null);
+    setViewerDocument(null);
   }
 
   const isFoldersView = activeView === appRoutes.documentFolders;
@@ -520,6 +547,7 @@ export function DocumentSearchPage({
   const isAssignmentsView = activeView === appRoutes.documentAssignments;
   const isManagedView = activeView === appRoutes.documentManaged;
   const isNotificationsView = activeView === appRoutes.documentNotifications;
+  const isIssuesView = activeView === appRoutes.documents && showIssues;
   const activeDocuments = isFavoritesView
     ? library.favoriteDocuments
     : isFoldersView && library.selectedFolder
@@ -535,13 +563,15 @@ export function DocumentSearchPage({
       : showRecent
         ? "recent"
         : null;
-  const displayedDocumentCount = isAssignmentsView
-    ? assignedDocuments.length
-    : isManagedView
-      ? managedDocuments.length
-      : isNotificationsView || (isFoldersView && !library.selectedFolder)
-        ? 0
-        : activeDocuments.length;
+  const displayedDocumentCount = isIssuesView
+    ? issueDocuments.length
+    : isAssignmentsView
+      ? assignedDocuments.length
+      : isManagedView
+        ? managedDocuments.length
+        : isNotificationsView || (isFoldersView && !library.selectedFolder)
+          ? 0
+          : activeDocuments.length;
 
   const totalDocsCount = library.recentDocuments.length;
   const totalFavoritesCount = library.favoriteDocuments.length;
@@ -552,7 +582,8 @@ export function DocumentSearchPage({
     !isFavoritesView &&
     !isAssignmentsView &&
     !isManagedView &&
-    !isNotificationsView
+    !isNotificationsView &&
+    !isIssuesView
       ? search.error
       : "") ||
     drive.error ||
@@ -561,6 +592,7 @@ export function DocumentSearchPage({
     assigned.error ||
     managed.error ||
     notificationList.error ||
+    issues.error ||
     library.error;
 
   return (
@@ -627,7 +659,11 @@ export function DocumentSearchPage({
                 type="button"
                 disabled={library.isLoading}
                 onClick={() =>
-                  Promise.all([library.refreshLibrary(), search.runSearch()])
+                  Promise.all([
+                    library.refreshLibrary(),
+                    search.runSearch(),
+                    issues.reload(),
+                  ])
                 }
               >
                 Actualizar biblioteca
@@ -703,14 +739,15 @@ export function DocumentSearchPage({
           {/* Pestañas de Sub-Navegación */}
           <div className="documents-subtabs">
             <button
-              className={`documents-subtab-btn ${!showRecent && activeView === appRoutes.documents ? "active" : ""}`}
+              className={`documents-subtab-btn ${!showRecent && !showIssues && activeView === appRoutes.documents ? "active" : ""}`}
               aria-current={
-                !showRecent && activeView === appRoutes.documents
+                !showRecent && !showIssues && activeView === appRoutes.documents
                   ? "page"
                   : undefined
               }
               onClick={() => {
                 setShowRecent(false);
+                setShowIssues(false);
                 onNavigate?.(appRoutes.documents);
               }}
               type="button"
@@ -719,24 +756,46 @@ export function DocumentSearchPage({
               Todos
             </button>
             <button
-              className={`documents-subtab-btn ${showRecent && activeView === appRoutes.documents ? "active" : ""}`}
+              className={`documents-subtab-btn ${showRecent && !showIssues && activeView === appRoutes.documents ? "active" : ""}`}
               aria-current={
-                showRecent && activeView === appRoutes.documents
+                showRecent && !showIssues && activeView === appRoutes.documents
                   ? "page"
                   : undefined
               }
               type="button"
               onClick={() => {
                 setShowRecent(true);
+                setShowIssues(false);
                 onNavigate?.(appRoutes.documents);
               }}
             >
               Actualizados recientemente
             </button>
             <button
+              className={`documents-subtab-btn ${isIssuesView ? "active" : ""}`}
+              aria-current={isIssuesView ? "page" : undefined}
+              type="button"
+              onClick={() => {
+                setShowRecent(false);
+                setShowIssues(true);
+                onNavigate?.(appRoutes.documents);
+              }}
+            >
+              <AlertTriangle size={15} />
+              Fallidos / Pendientes
+              {issueDocuments.length > 0 ? (
+                <span className="documents-subtab-count">
+                  {issueDocuments.length}
+                </span>
+              ) : null}
+            </button>
+            <button
               className={`documents-subtab-btn ${isAssignmentsView ? "active" : ""}`}
               aria-current={isAssignmentsView ? "page" : undefined}
-              onClick={() => onNavigate?.(appRoutes.documentAssignments)}
+              onClick={() => {
+                setShowIssues(false);
+                onNavigate?.(appRoutes.documentAssignments);
+              }}
               type="button"
             >
               <Check size={15} />
@@ -745,7 +804,10 @@ export function DocumentSearchPage({
             <button
               className={`documents-subtab-btn ${isManagedView ? "active" : ""}`}
               aria-current={isManagedView ? "page" : undefined}
-              onClick={() => onNavigate?.(appRoutes.documentManaged)}
+              onClick={() => {
+                setShowIssues(false);
+                onNavigate?.(appRoutes.documentManaged);
+              }}
               type="button"
             >
               <Send size={15} />
@@ -754,7 +816,10 @@ export function DocumentSearchPage({
             <button
               className={`documents-subtab-btn ${isNotificationsView ? "active" : ""}`}
               aria-current={isNotificationsView ? "page" : undefined}
-              onClick={() => onNavigate?.(appRoutes.documentNotifications)}
+              onClick={() => {
+                setShowIssues(false);
+                onNavigate?.(appRoutes.documentNotifications);
+              }}
               type="button"
             >
               <Bell size={15} />
@@ -763,7 +828,10 @@ export function DocumentSearchPage({
             <button
               className={`documents-subtab-btn ${isFoldersView ? "active" : ""}`}
               aria-current={isFoldersView ? "page" : undefined}
-              onClick={() => onNavigate?.(appRoutes.documentFolders)}
+              onClick={() => {
+                setShowIssues(false);
+                onNavigate?.(appRoutes.documentFolders);
+              }}
               type="button"
             >
               <Folder size={15} />
@@ -772,7 +840,10 @@ export function DocumentSearchPage({
             <button
               className={`documents-subtab-btn ${isFavoritesView ? "active" : ""}`}
               aria-current={isFavoritesView ? "page" : undefined}
-              onClick={() => onNavigate?.(appRoutes.documentFavorites)}
+              onClick={() => {
+                setShowIssues(false);
+                onNavigate?.(appRoutes.documentFavorites);
+              }}
               type="button"
             >
               <Star size={15} />
@@ -784,6 +855,7 @@ export function DocumentSearchPage({
           {!isFoldersView &&
             !isFavoritesView &&
             !showRecent &&
+            !isIssuesView &&
             !isAssignmentsView &&
             !isManagedView &&
             !isNotificationsView && (
@@ -961,10 +1033,97 @@ export function DocumentSearchPage({
             </section>
           )}
 
+          {isIssuesView && (
+            <section className="documents-list-section">
+              <div className="section-header-row">
+                <h3>Documentos fallidos o pendientes</h3>
+                <span className="section-header-badge">
+                  {issueDocuments.length} registros
+                </span>
+              </div>
+              <div className="workflow-list">
+                {issueDocuments.map((issue) => {
+                  const isRetrying = retryingIssueId === issue.documentId;
+                  const issueAsDocument: DocumentItem = {
+                    documentId: issue.documentId,
+                    filename: issue.filename,
+                    mimeType: issue.mimeType,
+                    status: issue.status,
+                    createdAt: issue.createdAt,
+                    updatedAt: issue.updatedAt,
+                  };
+                  return (
+                    <article
+                      className="workflow-card document-issue-card"
+                      key={issue.documentId}
+                    >
+                      <div className="document-issue-info">
+                        <div className="document-issue-header">
+                          <strong>{issue.filename}</strong>
+                          <span
+                            className={`document-issue-badge status-${issue.status.toLowerCase()}`}
+                          >
+                            {formatIssueStatusLabel(issue.status)}
+                          </span>
+                        </div>
+                        <p className="document-issue-error">
+                          {issue.processingError ||
+                            "Documento pendiente de completar su procesamiento e indexación."}
+                        </p>
+                        <span>
+                          Última actualización: {formatDate(issue.updatedAt)}
+                        </span>
+                      </div>
+                      <div className="document-issue-actions">
+                        <button
+                          type="button"
+                          className="action-button-secondary"
+                          onClick={() => previewDocument(issueAsDocument)}
+                        >
+                          <Eye size={14} /> Ver detalle
+                        </button>
+                        {issue.canManage ? (
+                          <button
+                            type="button"
+                            className="action-button-primary"
+                            disabled={Boolean(retryingIssueId)}
+                            onClick={() => handleRetryIssue(issue)}
+                          >
+                            <RefreshCw size={14} />{" "}
+                            {isRetrying
+                              ? "Reintentando…"
+                              : "Reintentar procesamiento"}
+                          </button>
+                        ) : null}
+                        {issue.canDelete ? (
+                          <button
+                            type="button"
+                            className="action-button-secondary document-issue-delete-btn"
+                            disabled={isRetrying}
+                            onClick={() => openDeleteModal(issueAsDocument)}
+                          >
+                            <Trash2 size={14} /> Eliminar / Limpiar
+                          </button>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+                {!issueDocuments.length && !issues.loading && (
+                  <div className="empty-documents">
+                    No hay documentos fallidos ni pendientes de procesamiento.
+                  </div>
+                )}
+                <WorkflowPagination page={issues} />
+              </div>
+            </section>
+          )}
+
           {(!isFoldersView || library.selectedFolder) &&
             !isAssignmentsView &&
             !isManagedView &&
-            !isNotificationsView && (
+            !isNotificationsView &&
+            !isIssuesView && (
               <section className="documents-list-section">
                 <div
                   className="section-header-row"
@@ -1042,10 +1201,17 @@ export function DocumentSearchPage({
           transfers={transfers.transfers}
         />
         <DocumentPreviewModal
-          preview={preview}
+          document={viewerDocument}
+          documentAccessClient={documentAccessClient}
+          documentClient={documentClient}
           onClose={closePreview}
-          onDownload={() =>
-            preview?.document && downloadSelectedDocument(preview.document)
+          onDownload={downloadSelectedDocument}
+          onDocumentUpdated={() =>
+            Promise.all([
+              search.runSearch(),
+              library.refreshLibrary(),
+              issues.reload(),
+            ]).then(() => undefined)
           }
         />
         <ConfirmModal
@@ -1129,4 +1295,19 @@ function emptyStateText(activeView: string, selectedFolder: FolderItem | null) {
   if (activeView === appRoutes.documentFolders && selectedFolder)
     return "Esta carpeta no tiene documentos.";
   return "No hay documentos para estos filtros.";
+}
+
+function formatIssueStatusLabel(status: string): string {
+  switch (status.toUpperCase()) {
+    case "FAILED":
+      return "Fallido";
+    case "PENDING":
+      return "Pendiente";
+    case "PROCESSING":
+      return "Procesando";
+    case "REINDEX_REQUIRED":
+      return "Re-indexación pendiente";
+    default:
+      return status;
+  }
 }

@@ -22,6 +22,40 @@ export interface Folder {
   createdAt: string;
   updatedAt: string;
 }
+export interface DocumentProfile {
+  officialTitle: string;
+  documentType: string;
+  executiveSummary: string;
+  keyAttributes: Array<{ label: string; value: string }>;
+  mainSections: string[];
+}
+export interface DocumentContentView {
+  documentId: string;
+  filename: string;
+  content: string;
+  markdown: string;
+  chunkCount: number;
+  mimeType: string;
+  status: string;
+  markdownIsFallback: boolean;
+  markdownEditedManually: boolean;
+  markdownUpdatedAt: string | null;
+  documentProfile: DocumentProfile | null;
+  processingError: string | null;
+  canManage: boolean;
+  allowDownload: boolean;
+}
+export interface DocumentIssueItem {
+  documentId: string;
+  filename: string;
+  mimeType: string;
+  status: string;
+  processingError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  canManage: boolean;
+  canDelete: boolean;
+}
 export interface DocumentPreview {
   url: string;
   contentType: string;

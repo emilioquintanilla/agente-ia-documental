@@ -123,6 +123,21 @@ docker compose --env-file .env -f compose.yaml exec \
 
 Luego activa **Equilibrado con OCR y tablas (`basic`)** desde **Configuración de IA (`/settings/ai`)** sin editar `.env` ni reiniciar contenedores. Si los pesos locales no estuvieran presentes aún, el worker aplica un respaldo seguro a `flash` local (`--ocr-mode txt`) registrando un `WARNING` en logs y nunca envía documentos a servidores remotos.
 
+### Persistencia de Markdown extraído, edición curada y visor unificado
+
+Para actualizar una base de datos PostgreSQL ya inicializada (p. ej. AWS Lightsail) antes de editar Markdown o re-procesar documentos desde el visor unificado, ejecuta de forma idempotente:
+
+```bash
+# 1. Aplicar la migración aditiva de columnas Markdown en public.documents
+docker compose --env-file .env -f compose.yaml exec -T postgres \
+  psql -U postgres -d documents_db < scripts/database/migrations/010_extracted_markdown.sql
+
+# 2. Actualizar y verificar los permisos mínimos de embedding_runtime (columnas Markdown + INSERT en audit_logs)
+docker compose --env-file .env -f compose.yaml run --rm --no-deps embedding-db-role
+```
+
+Los documentos indexados antes de esta migración seguirán funcionando de inmediato (reconstruyendo su vista desde fragmentos con un aviso informativo en el visor) y pueden migrarse al Markdown íntegro con **Re-procesar desde original** o re-ejecutando `process_document_worker --processed`. Si utilizas un proxy inverso externo (como Caddy o Nginx) delante de la aplicación con cabecera `Content-Security-Policy`, asegúrate de permitir `object-src 'self' blob:` para incrustar la vista previa de PDFs sin afectar el `X-Frame-Options: DENY` del resto de rutas.
+
 ## Resiliencia, solución de problemas y desinstalación segura
 
 - **Caída temporal de PostgreSQL:** los servicios FastAPI exponen `/api/v1/health/db` y reconectan mediante `pool_pre_ping`; si un contenedor queda `unhealthy`, revisa `docker compose logs postgres` y reinicia con `docker compose up -d`.

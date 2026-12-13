@@ -12,11 +12,14 @@ from app.config.security import (
     can_manage_document,
     require_authenticated_user,
     require_upload_user,
+    user_id,
 )
 from app.domain.documents.exceptions import DocumentNotFoundError
 from app.interfaces.api.v1.dependencies import get_document_reader, get_ingest_existing_document, get_upload_document
 from app.interfaces.api.v1.form_utils import detect_mime_type, parse_metadata
 from app.interfaces.api.v1.schemas.document_schema import (
+    DocumentMarkdownUpdateRequest,
+    DocumentMarkdownUpdateResponse,
     DocumentProcessResponse,
     DocumentStatusResponse,
     DocumentUploadResponse,
@@ -98,12 +101,69 @@ def process_document(
     current_user: dict = Depends(require_authenticated_user),
     reader: DocumentReader = Depends(get_document_reader),
     use_case: IngestExistingDocument = Depends(get_ingest_existing_document),
+    force_reconvert: bool = False,
 ) -> DocumentProcessResponse:
     document = reader.get_by_id(document_id)
     if document is None or not can_manage_document(current_user, document):
         raise DocumentNotFoundError(f"Document {document_id} was not found.")
-    use_case.execute(document_id, authorize=lambda locked_document: can_manage_document(current_user, locked_document))
+    kwargs: dict = {"authorize": lambda locked_document: can_manage_document(current_user, locked_document)}
+    if force_reconvert:
+        kwargs["force_reconvert"] = True
+        kwargs["actor_user_id"] = user_id(current_user)
+    use_case.execute(document_id, **kwargs)
     return DocumentProcessResponse(document_id=document_id, status="PROCESSED")
+
+
+@router.post(
+    "/{document_id}/reprocess",
+    response_model=DocumentProcessResponse,
+    responses={409: {"description": "Document is being modified."}},
+)
+def reprocess_document(
+    document_id: str,
+    current_user: dict = Depends(require_authenticated_user),
+    reader: DocumentReader = Depends(get_document_reader),
+    use_case: IngestExistingDocument = Depends(get_ingest_existing_document),
+) -> DocumentProcessResponse:
+    document = reader.get_by_id(document_id)
+    if document is None or not can_manage_document(current_user, document):
+        raise DocumentNotFoundError(f"Document {document_id} was not found.")
+    use_case.execute(
+        document_id,
+        authorize=lambda locked_document: can_manage_document(current_user, locked_document),
+        force_reconvert=True,
+        actor_user_id=user_id(current_user),
+    )
+    return DocumentProcessResponse(document_id=document_id, status="PROCESSED")
+
+
+@router.put(
+    "/{document_id}/markdown",
+    response_model=DocumentMarkdownUpdateResponse,
+    responses={409: {"description": "Document is being modified."}},
+)
+def update_document_markdown(
+    document_id: str,
+    payload: DocumentMarkdownUpdateRequest,
+    current_user: dict = Depends(require_authenticated_user),
+    reader: DocumentReader = Depends(get_document_reader),
+    use_case: IngestExistingDocument = Depends(get_ingest_existing_document),
+) -> DocumentMarkdownUpdateResponse:
+    document = reader.get_by_id(document_id)
+    if document is None or not can_manage_document(current_user, document):
+        raise DocumentNotFoundError(f"Document {document_id} was not found.")
+    chunk_count = use_case.execute(
+        document_id,
+        authorize=lambda locked_document: can_manage_document(current_user, locked_document),
+        override_markdown=payload.markdown,
+        actor_user_id=user_id(current_user),
+    )
+    return DocumentMarkdownUpdateResponse(
+        document_id=document_id,
+        status="PROCESSED",
+        markdown_edited_manually=True,
+        chunk_count=int(chunk_count or 0),
+    )
 
 
 @router.get("/{document_id}/status", response_model=DocumentStatusResponse)
@@ -123,4 +183,5 @@ def document_status(
         status=document.status.value,
         mime_type=document.mime_type,
         storage_path=document.storage_path,
+        processing_error=document.processing_error,
     )

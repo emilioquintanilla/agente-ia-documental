@@ -23,6 +23,29 @@ class DocumentContent:
     filename: str
     content: str
     chunk_count: int
+    mime_type: str = "text/plain"
+    status: str = "PROCESSED"
+    markdown: str = ""
+    markdown_is_fallback: bool = False
+    markdown_edited_manually: bool = False
+    markdown_updated_at: datetime | None = None
+    document_profile: dict | None = None
+    processing_error: str | None = None
+    can_manage: bool = False
+    allow_download: bool = True
+
+
+@dataclass(frozen=True)
+class DocumentIssue:
+    document_id: str
+    filename: str
+    mime_type: str
+    status: str
+    processing_error: str | None
+    created_at: datetime
+    updated_at: datetime
+    can_manage: bool = False
+    can_delete: bool = False
 
 
 @dataclass(frozen=True)

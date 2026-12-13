@@ -114,8 +114,8 @@ async function prepare(page, { authenticated = true, theme = "light" } = {}) {
       return json(pageOf([]));
     if (path.endsWith("/transfers")) return json(pageOf([]));
     if (
-      ["assigned-to-me", "managed-by-me", "notifications"].some((name) =>
-        path.endsWith(`/documents/${name}`),
+      ["assigned-to-me", "managed-by-me", "notifications", "issues"].some(
+        (name) => path.endsWith(`/documents/${name}`),
       )
     )
       return json(pageOf([]));

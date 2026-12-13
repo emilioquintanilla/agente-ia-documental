@@ -18,21 +18,29 @@ BEGIN
        OR has_column_privilege(current_user, 'public.tenant_integrations', 'updated_by_user_id', 'SELECT')
        OR has_table_privilege(current_user, 'public.tenant_integrations', 'INSERT')
        OR has_table_privilege(current_user, 'public.tenant_integrations', 'UPDATE')
-       OR has_table_privilege(current_user, 'public.tenant_integrations', 'DELETE') THEN
+       OR has_table_privilege(current_user, 'public.tenant_integrations', 'DELETE')
+       OR has_column_privilege(current_user, 'public.audit_logs', 'action', 'SELECT, UPDATE')
+       OR has_table_privilege(current_user, 'public.audit_logs', 'DELETE') THEN
         RAISE EXCEPTION 'embedding_runtime exceeds its permissions';
     END IF;
 
     PERFORM tenant_id, provider, status, config FROM public.tenant_integrations LIMIT 1;
 
-    INSERT INTO public.documents (filename, storage_path, mime_type)
-    VALUES ('fixture.txt', 'fixture.txt', 'text/plain') RETURNING document_id INTO fixture_id;
-    PERFORM document_id FROM public.documents WHERE document_id = fixture_id FOR NO KEY UPDATE NOWAIT;
+    INSERT INTO public.documents (filename, storage_path, mime_type, extracted_markdown, markdown_edited_manually, markdown_updated_at)
+    VALUES ('fixture.txt', 'fixture.txt', 'text/plain', NULL, FALSE, NULL) RETURNING document_id INTO fixture_id;
+    PERFORM document_id, extracted_markdown, markdown_edited_manually, markdown_updated_at
+    FROM public.documents WHERE document_id = fixture_id FOR NO KEY UPDATE NOWAIT;
     INSERT INTO public.document_embeddings (document_id, chunk_index, chunk_content, embedding)
     VALUES (fixture_id, 0, 'Synthetic chunk', array_fill(1.0::real, ARRAY[384])::vector);
     UPDATE public.documents
     SET status = 'PROCESSED',
-        document_profile = '{"schema_version": 1, "official_title": "Synthetic"}'::jsonb
+        document_profile = '{"schema_version": 1, "official_title": "Synthetic"}'::jsonb,
+        extracted_markdown = '# Synthetic heading',
+        markdown_edited_manually = TRUE,
+        markdown_updated_at = NOW()
     WHERE document_id = fixture_id;
+    INSERT INTO public.audit_logs (action, resource_type, resource_id, metadata)
+    VALUES ('DOCUMENT_MARKDOWN_EDITED', 'document', fixture_id, '{}'::jsonb);
     DELETE FROM public.document_embeddings WHERE document_id = fixture_id;
 END
 $$;

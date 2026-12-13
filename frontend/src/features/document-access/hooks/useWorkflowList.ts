@@ -3,7 +3,11 @@ import { errorMessage } from "@/shared/lib/errors.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export function useWorkflowList<
-  T extends { notificationId?: string; assignmentId?: string },
+  T extends {
+    notificationId?: string;
+    assignmentId?: string;
+    documentId?: string;
+  },
 >(
   client: MaybeClient,
   loader: (client: MaybeClient, offset: number) => Promise<Page<T>>,
@@ -31,7 +35,10 @@ export function useWorkflowList<
           const rows = reset ? page.items : [...previous, ...page.items];
           return [
             ...new Map(
-              rows.map((row) => [row.notificationId || row.assignmentId, row]),
+              rows.map((row) => [
+                row.notificationId || row.assignmentId || row.documentId,
+                row,
+              ]),
             ).values(),
           ];
         });

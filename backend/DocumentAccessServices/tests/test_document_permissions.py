@@ -209,7 +209,7 @@ def test_revocation_removes_recipient_and_sender_access(client, records, signing
             assert response.status_code == 404
 
 
-@pytest.mark.parametrize("mime_type", ["text/plain", "application/pdf"])
+@pytest.mark.parametrize("mime_type", ["text/plain", "application/pdf", "text/markdown"])
 def test_historical_file_uri_headers_and_ranges(client, records, signing_key, tmp_path, mime_type):
     session, ids, _, _ = records
     path = tmp_path / "document ñ.txt"
@@ -223,6 +223,8 @@ def test_historical_file_uri_headers_and_ranges(client, records, signing_key, tm
     download = client.get(f"{base}/download", headers=headers)
     assert preview.status_code == download.status_code == 200
     assert preview.headers["content-disposition"].startswith("inline;")
+    assert preview.headers["x-frame-options"] == "SAMEORIGIN"
+    assert preview.headers["content-security-policy"] == "frame-ancestors 'self'"
     assert download.headers["content-disposition"].startswith("attachment;")
     for response in (preview, download):
         assert response.headers["x-content-type-options"] == "nosniff"
@@ -238,7 +240,10 @@ def test_historical_file_uri_headers_and_ranges(client, records, signing_key, tm
     ("text/html", "application/octet-stream"),
     ("image/svg+xml", "application/octet-stream"),
     ("text/html\r\nInjected: true", "application/octet-stream"),
-    ("text/markdown", "text/markdown"),
+    (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
 ])
 def test_unsupported_preview_requires_authorized_download(client, records, signing_key, mime_type, expected):
     session, ids, _, _ = records

@@ -1,4 +1,4 @@
-import { createDocumentMetadata } from "@/entities/document/model/document-metadata.factory";
+import { createDocumentMetadata } from "@/entities/document/model/document-metadata.factory.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { requireClient } from "@/shared/api/types.ts";
 interface DocumentDto {
@@ -49,4 +49,48 @@ export function getDocumentStatus(apiClient: MaybeClient, documentId: string) {
       method: "GET",
     },
   ).then(normalizeDocument);
+}
+
+interface DocumentMarkdownUpdateDto {
+  document_id?: string;
+  status?: string;
+  markdown_edited_manually?: boolean;
+  chunk_count?: number;
+}
+
+export function updateDocumentMarkdown(
+  apiClient: MaybeClient,
+  documentId: string,
+  markdown: string,
+) {
+  return requireClient(apiClient)<DocumentMarkdownUpdateDto>(
+    `/api/v1/documents/${documentId}/markdown`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown }),
+    },
+  ).then((payload = {}) => ({
+    documentId: payload.document_id || documentId,
+    status: payload.status || "PROCESSED",
+    markdownEditedManually: payload.markdown_edited_manually !== false,
+    chunkCount: Number(payload.chunk_count || 0),
+  }));
+}
+
+interface DocumentReprocessDto {
+  document_id?: string;
+  status?: string;
+}
+
+export function reprocessDocument(apiClient: MaybeClient, documentId: string) {
+  return requireClient(apiClient)<DocumentReprocessDto>(
+    `/api/v1/documents/${documentId}/reprocess`,
+    {
+      method: "POST",
+    },
+  ).then((payload = {}) => ({
+    documentId: payload.document_id || documentId,
+    status: payload.status || "PROCESSED",
+  }));
 }
