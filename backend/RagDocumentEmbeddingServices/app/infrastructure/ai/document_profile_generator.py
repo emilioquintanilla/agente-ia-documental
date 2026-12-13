@@ -13,6 +13,7 @@ from urllib import request as urllib_request
 logger = logging.getLogger(__name__)
 
 GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_REQUEST_USER_AGENT = "KronDocs-Worker/1.0"
 PROFILE_SCHEMA_VERSION = 1
 DEFAULT_MAX_SAMPLE_CHARS = 9_000
 DEFAULT_MAX_COMPLETION_TOKENS = 900
@@ -309,6 +310,7 @@ class GroqDocumentProfileGenerator:
                     "Authorization": f"Bearer {self._api_key}",
                     "Content-Type": "application/json",
                     "Accept": "application/json",
+                    "User-Agent": GROQ_REQUEST_USER_AGENT,
                 },
             )
             try:
