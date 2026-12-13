@@ -327,3 +327,146 @@ def test_ingest_existing_document_saves_profile_after_commit_and_fails_open_with
     uc_fail.execute("doc-b")
     assert events == ["tx_begin", "embeddings_created", "tx_commit"]
     assert writer_fail.saved_profiles == []
+
+
+def test_gpt_oss_model_sends_low_reasoning_effort_and_enlarged_token_budget():
+    payloads: list[dict] = []
+
+    def fake_urlopen(req, timeout=0):
+        payloads.append(json.loads(req.data.decode("utf-8")))
+        return _FakeHTTPResponse(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "official_title": "Manual Técnico D",
+                                    "document_type": "manual",
+                                    "executive_summary": "Resumen sintético de prueba.",
+                                    "key_attributes": {"Vigencia": "18 meses"},
+                                    "main_sections": ["1. Alcance"],
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        )
+
+    chunks = [_chunk(0, "Vigencia: 18 meses para equipos críticos.", "1. Alcance")]
+
+    # 1. Default budget (2_400) + gpt-oss model includes reasoning_effort="low".
+    gen_gpt_oss = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        model="openai/gpt-oss-120b",
+        urlopen_fn=fake_urlopen,
+        sleep_fn=lambda _: None,
+    )
+    assert gen_gpt_oss.generate(filename="Documento_A.md", chunks=chunks) is not None
+    assert payloads[0]["max_completion_tokens"] == 2_400
+    assert payloads[0]["reasoning_effort"] == "low"
+    assert payloads[0]["response_format"] == {"type": "json_object"}
+
+    # 2. Enlarged cap allows up to 4_096 and caps values above 4_096; non-gpt-oss omits reasoning_effort.
+    gen_other = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        model="fixture-model",
+        max_completion_tokens=9_999,
+        urlopen_fn=fake_urlopen,
+        sleep_fn=lambda _: None,
+    )
+    assert gen_other.generate(filename="Manual_B.md", chunks=chunks) is not None
+    assert payloads[1]["max_completion_tokens"] == 4_096
+    assert "reasoning_effort" not in payloads[1]
+
+
+def test_http_400_retries_once_without_response_format_and_reasoning_effort_and_logs_sanitized_reason(caplog):
+    sent_payloads: list[dict] = []
+    fenced_fallback = """```json
+    {
+      "official_title": "Especificación Densa",
+      "document_type": "especificación",
+      "executive_summary": "Define condiciones técnicas y plazos máximos.",
+      "key_attributes": {"Plazo": "30 días", "Cobertura": "Nacional"},
+      "main_sections": ["1. Condiciones"]
+    }
+    ```"""
+
+    def fake_urlopen(req, timeout=0):
+        body = json.loads(req.data.decode("utf-8"))
+        sent_payloads.append(body)
+        if len(sent_payloads) == 1:
+            err_payload = json.dumps(
+                {
+                    "error": {
+                        "code": "json_validate_failed",
+                        "type": "invalid_request_error",
+                        "message": "Failed to generate JSON with Bearer gsk_secret_token_1234567890 " + ("x" * 260),
+                        "failed_generation": "PRIVATE_DOC_EXCERPT_MUST_NOT_APPEAR",
+                    }
+                }
+            ).encode("utf-8")
+            raise urllib_error.HTTPError(
+                url=req.full_url,
+                code=400,
+                msg="Bad Request",
+                hdrs={},
+                fp=io.BytesIO(err_payload),
+            )
+        return _FakeHTTPResponse({"choices": [{"message": {"content": fenced_fallback}}]})
+
+    gen = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        model="openai/gpt-oss-120b",
+        urlopen_fn=fake_urlopen,
+        sleep_fn=lambda _: None,
+    )
+    with caplog.at_level("WARNING"):
+        profile = gen.generate(
+            filename="Procedimiento_C.md",
+            chunks=[_chunk(0, "Plazo: 30 días. Cobertura: Nacional.", "1. Condiciones")],
+        )
+
+    assert len(sent_payloads) == 2
+    # First attempt: strict JSON + low reasoning_effort.
+    assert sent_payloads[0]["response_format"] == {"type": "json_object"}
+    assert sent_payloads[0]["reasoning_effort"] == "low"
+    # Fallback attempt: omits both response_format and reasoning_effort.
+    assert "response_format" not in sent_payloads[1]
+    assert "reasoning_effort" not in sent_payloads[1]
+    assert profile is not None
+    assert profile["official_title"] == "Especificación Densa"
+    assert profile["key_attributes"] == {"Plazo": "30 días", "Cobertura": "Nacional"}
+
+    # Warning log must include actionable code, redact secrets, exclude failed_generation, and stay bounded.
+    warning_text = " ".join(record.getMessage() for record in caplog.records)
+    assert "json_validate_failed" in warning_text
+    assert "gsk_secret_token_1234567890" not in warning_text
+    assert "PRIVATE_DOC_EXCERPT_MUST_NOT_APPEAR" not in warning_text
+
+    # If the fallback also fails with HTTP 400, stop cleanly (fail-open, max 2 requests total).
+    double_400_calls = 0
+
+    def always_400(req, timeout=0):
+        nonlocal double_400_calls
+        double_400_calls += 1
+        raise urllib_error.HTTPError(
+            url=req.full_url,
+            code=400,
+            msg="Bad Request",
+            hdrs={},
+            fp=io.BytesIO(b'{"error":{"code":"invalid_request","message":"Malformed request"}}'),
+        )
+
+    gen_double = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        model="openai/gpt-oss-120b",
+        urlopen_fn=always_400,
+        sleep_fn=lambda _: None,
+    )
+    assert gen_double.generate(
+        filename="Procedimiento_C.md",
+        chunks=[_chunk(0, "Plazo: 30 días.", "1. Condiciones")],
+    ) is None
+    assert double_400_calls == 2
