@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from app.application.documents.use_cases.delete_document import DeleteDocument
 from app.application.documents.use_cases.get_document_content import GetDocumentContent
 from app.application.documents.use_cases.get_document_file import GetDocumentFile
-from app.domain.documents import DocumentContent, DocumentDeleteResult, DocumentFile
+from app.domain.documents import DocumentContent, DocumentDeleteResult, DocumentFile, DocumentIssue
 from app.shared.constants import INLINE_MIME_TYPES, MAX_CONTENT_CHUNKS, SUPPORTED_MIME_TYPES
 from app.infrastructure.database.repositories import DocumentAccessRepositoryPg
 from app.interfaces.api.v1.dependencies import (
@@ -24,6 +24,7 @@ from app.interfaces.api.v1.schemas.document_access_schema import (
     DocumentAssignmentResponse,
     DocumentContentResponse,
     DocumentDeleteResponse,
+    DocumentIssueResponse,
     NotificationResponse,
     NotificationStatus,
     Identifier,
@@ -38,6 +39,15 @@ PageOffset = Annotated[int, Query(ge=0, le=100_000)]
 def _page(rows, converter, limit, offset):
     return {"items": [converter(row) for row in rows[:limit]], "limit": limit,
             "offset": offset, "has_more": len(rows) > limit}
+
+
+@router.get("/issues", response_model=Page[DocumentIssueResponse])
+def list_document_issues(
+    limit: PageLimit = 50,
+    offset: PageOffset = 0,
+    repository: DocumentAccessRepositoryPg = Depends(get_document_access_repository),
+):
+    return _page(repository.list_issues(limit + 1, offset), _issue_response, limit, offset)
 
 
 @router.get("/assigned-to-me", response_model=Page[DocumentAssignmentResponse])
@@ -169,12 +179,16 @@ def _file_response(document: DocumentFile, path: Path, for_download: bool = Fals
         mime_type = "application/octet-stream"
     filename = document.filename.replace("\\", "/").rsplit("/", 1)[-1]
     filename = re.sub(r"[\x00-\x1f\x7f]", "_", filename).strip() or "document"
+    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"}
+    if not for_download:
+        headers["X-Frame-Options"] = "SAMEORIGIN"
+        headers["Content-Security-Policy"] = "frame-ancestors 'self'"
     return FileResponse(
         path=path,
         media_type=mime_type,
         filename=filename,
         content_disposition_type="attachment" if for_download else "inline",
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+        headers=headers,
     )
 
 
@@ -201,6 +215,30 @@ def _content_response(content: DocumentContent) -> DocumentContentResponse:
         filename=content.filename,
         content=content.content,
         chunk_count=content.chunk_count,
+        mime_type=content.mime_type,
+        status=content.status,
+        markdown=content.markdown or content.content,
+        markdown_is_fallback=content.markdown_is_fallback,
+        markdown_edited_manually=content.markdown_edited_manually,
+        markdown_updated_at=content.markdown_updated_at,
+        document_profile=content.document_profile,
+        processing_error=content.processing_error,
+        can_manage=content.can_manage,
+        allow_download=content.allow_download,
+    )
+
+
+def _issue_response(issue: DocumentIssue) -> DocumentIssueResponse:
+    return DocumentIssueResponse(
+        document_id=issue.document_id,
+        filename=issue.filename,
+        mime_type=issue.mime_type,
+        status=issue.status,
+        processing_error=issue.processing_error,
+        created_at=issue.created_at,
+        updated_at=issue.updated_at,
+        can_manage=issue.can_manage,
+        can_delete=issue.can_delete,
     )
 
 

@@ -91,6 +91,16 @@ def is_admin_user(user: dict) -> bool:
     return is_superadmin_user(user) or is_tenant_admin(user)
 
 
+def active_tenant_id(user: dict) -> str | None:
+    value = user.get("active_tenant_id")
+    return str(value) if value else None
+
+
+def has_active_permission(user: dict, permission: str) -> bool:
+    permissions = user.get("active_permissions") or []
+    return "*" in permissions or permission in permissions
+
+
 def user_groups(user: dict) -> list[str]:
     return list(user.get("groups") or user.get("grupos") or [])
 

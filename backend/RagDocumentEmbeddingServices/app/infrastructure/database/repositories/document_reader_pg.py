@@ -43,4 +43,8 @@ class DocumentReaderPg:
             metadata=document.metadata_ or {},
             owner_user_id=document.owner_user_id,
             tenant_id=document.tenant_id,
+            extracted_markdown=document.extracted_markdown,
+            markdown_edited_manually=bool(document.markdown_edited_manually),
+            markdown_updated_at=document.markdown_updated_at,
+            processing_error=document.processing_error,
         )

@@ -23,10 +23,13 @@ END
 $$;
 
 GRANT SELECT (document_id, tenant_id, owner_user_id, owner_area_id, created_by_user_id, filename,
-              storage_path, mime_type, status, metadata, document_profile, processing_error, processed_at, created_at, updated_at),
+              storage_path, mime_type, status, metadata, document_profile,
+              extracted_markdown, markdown_edited_manually, markdown_updated_at,
+              processing_error, processed_at, created_at, updated_at),
     INSERT (tenant_id, owner_user_id, owner_area_id, created_by_user_id, filename,
             storage_path, mime_type, status, metadata, processing_error, processed_at),
-    UPDATE (status, document_profile, processing_error, processed_at, updated_at)
+    UPDATE (status, document_profile, extracted_markdown, markdown_edited_manually, markdown_updated_at,
+            processing_error, processed_at, updated_at)
     ON public.documents TO embedding_runtime;
 
 GRANT SELECT (chunk_id, document_id, created_at),
@@ -35,5 +38,7 @@ GRANT SELECT (chunk_id, document_id, created_at),
 
 GRANT SELECT (tenant_id, provider, status, config)
     ON public.tenant_integrations TO embedding_runtime;
+
+GRANT INSERT, SELECT (audit_id, created_at) ON public.audit_logs TO embedding_runtime;
 
 COMMIT;

@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.domain.documents import Document, DocumentNotFoundError, DocumentStatus
-from app.infrastructure.database.models import DocumentModel
+from app.infrastructure.database.models import AuditLogModel, DocumentModel
 from app.shared.errors import AppError, ConflictError, DocumentRelationConflict
 
 
@@ -38,16 +38,7 @@ class DocumentWriterPg:
         try:
             self._session.add(document)
             self._session.flush()
-            result = Document(
-                document_id=str(document.document_id),
-                filename=document.filename,
-                storage_path=document.storage_path,
-                mime_type=document.mime_type,
-                status=DocumentStatus(document.status),
-                metadata=document.metadata_ or {},
-                owner_user_id=document.owner_user_id,
-                tenant_id=document.tenant_id,
-            )
+            result = self._to_domain(document)
             self._session.commit()
             return result
         except IntegrityError as exc:
@@ -100,7 +91,48 @@ class DocumentWriterPg:
             metadata=document.metadata_ or {},
             owner_user_id=document.owner_user_id,
             tenant_id=document.tenant_id,
+            extracted_markdown=document.extracted_markdown,
+            markdown_edited_manually=bool(document.markdown_edited_manually),
+            markdown_updated_at=document.markdown_updated_at,
+            processing_error=document.processing_error,
         )
+
+    def update_extracted_markdown(self, document_id: str, markdown: str, *, edited_manually: bool) -> None:
+        """Persists clean extracted or manually curated Markdown within the active indexing transaction."""
+        now = datetime.now(UTC)
+        self._session.execute(
+            update(DocumentModel)
+            .where(DocumentModel.document_id == document_id)
+            .values(
+                extracted_markdown=markdown,
+                markdown_edited_manually=edited_manually,
+                markdown_updated_at=now,
+                updated_at=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+    def record_audit_event(
+        self,
+        *,
+        tenant_id: str | None,
+        actor_user_id: str | None,
+        action: str,
+        resource_id: str,
+        metadata: dict | None = None,
+    ) -> None:
+        """Records an immutable audit log entry within the active transaction using least-privilege INSERT."""
+        self._session.add(
+            AuditLogModel(
+                tenant_id=tenant_id,
+                actor_user_id=actor_user_id,
+                action=action,
+                resource_type="document",
+                resource_id=resource_id,
+                metadata_=metadata or {},
+            )
+        )
+        self._session.flush()
 
     def update_document_profile(self, document_id: str, profile: dict) -> None:
         """Persists a generated document_profile JSONB without touching metadata or ownership columns."""

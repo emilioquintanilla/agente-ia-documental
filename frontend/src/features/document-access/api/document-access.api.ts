@@ -1,4 +1,9 @@
-import type { DocumentItem } from "@/entities/document/model/types.ts";
+import type {
+  DocumentContentView,
+  DocumentIssueItem,
+  DocumentItem,
+  DocumentProfile,
+} from "@/entities/document/model/types.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { requireClient } from "@/shared/api/types.ts";
 export type Assignment = ReturnType<typeof normalizeAssignment>;
@@ -35,6 +40,61 @@ interface NotificationDto {
   read_at?: string;
   created_at?: string;
 }
+interface DocumentContentDto {
+  document_id?: string;
+  filename?: string;
+  content?: string;
+  markdown?: string;
+  chunk_count?: number;
+  mime_type?: string;
+  status?: string;
+  markdown_is_fallback?: boolean;
+  markdown_edited_manually?: boolean;
+  markdown_updated_at?: string | null;
+  document_profile?: Record<string, unknown> | null;
+  processing_error?: string | null;
+  can_manage?: boolean;
+  allow_download?: boolean;
+}
+interface DocumentIssueDto {
+  document_id?: string;
+  filename?: string;
+  mime_type?: string;
+  status?: string;
+  processing_error?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  can_manage?: boolean;
+  can_delete?: boolean;
+}
+
+const OFFICE_MIME_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
+
+export function isOfficeBinaryDocument(
+  mimeType?: string,
+  filename?: string,
+): boolean {
+  const normalizedMime = (mimeType || "").split(";", 1)[0].trim().toLowerCase();
+  if (OFFICE_MIME_TYPES.has(normalizedMime)) return true;
+  const lowerName = (filename || "").trim().toLowerCase();
+  return (
+    lowerName.endsWith(".docx") ||
+    lowerName.endsWith(".xlsx") ||
+    lowerName.endsWith(".pptx")
+  );
+}
+
+export function resolveInitialViewerTab(
+  mimeType?: string,
+  filename?: string,
+): "original" | "markdown" {
+  return isOfficeBinaryDocument(mimeType, filename) ? "markdown" : "original";
+}
+
 function readFilenameFromDisposition(
   contentDisposition: string,
   fallback: string,
@@ -65,6 +125,7 @@ export async function getDocumentPreview(
   );
 
   return {
+    blob: response.blob,
     url: URL.createObjectURL(response.blob),
     contentType: response.contentType,
     filename: readFilenameFromDisposition(
@@ -101,10 +162,20 @@ export async function downloadDocument(
   URL.revokeObjectURL(url);
 }
 
-export function getDocumentContent(apiClient: MaybeClient, documentId: string) {
-  return requireClient(apiClient)(`/api/v1/documents/${documentId}/content`, {
-    method: "GET",
-  });
+export function getDocumentContent(
+  apiClient: MaybeClient,
+  documentId: string,
+): Promise<DocumentContentView> {
+  return requireClient(apiClient)<DocumentContentDto>(
+    `/api/v1/documents/${documentId}/content`,
+    {
+      method: "GET",
+    },
+  ).then(normalizeDocumentContent);
+}
+
+export function listDocumentIssues(apiClient: MaybeClient, offset: number = 0) {
+  return listPage(apiClient, "issues", offset, normalizeDocumentIssue);
 }
 
 export function deleteDocument(apiClient: MaybeClient, documentId: string) {
@@ -263,6 +334,99 @@ function normalizeNotification(notification: NotificationDto = {}) {
     metadata: notification.metadata || {},
     readAt: notification.read_at || "",
     createdAt: notification.created_at || "",
+  };
+}
+
+function normalizeDocumentProfile(
+  raw: Record<string, unknown> | null | undefined,
+): DocumentProfile | null {
+  if (!raw || typeof raw !== "object") return null;
+  const officialTitle =
+    typeof raw.official_title === "string" ? raw.official_title.trim() : "";
+  const documentType =
+    typeof raw.document_type === "string" ? raw.document_type.trim() : "";
+  const executiveSummary =
+    typeof raw.executive_summary === "string"
+      ? raw.executive_summary.trim()
+      : "";
+
+  const keyAttributes: Array<{ label: string; value: string }> = [];
+  const rawAttrs = raw.key_attributes;
+  if (Array.isArray(rawAttrs)) {
+    for (const entry of rawAttrs) {
+      if (!entry || typeof entry !== "object") continue;
+      const record = entry as Record<string, unknown>;
+      const label = String(record.label ?? record.key ?? "").trim();
+      const value = String(record.value ?? "").trim();
+      if (label && value) keyAttributes.push({ label, value });
+    }
+  } else if (rawAttrs && typeof rawAttrs === "object") {
+    for (const [k, v] of Object.entries(rawAttrs as Record<string, unknown>)) {
+      const label = k.trim();
+      const value = v == null ? "" : String(v).trim();
+      if (label && value) keyAttributes.push({ label, value });
+    }
+  }
+
+  const mainSections = Array.isArray(raw.main_sections)
+    ? raw.main_sections
+        .map((item) => (typeof item === "string" ? item.trim() : ""))
+        .filter(Boolean)
+    : [];
+
+  if (
+    !officialTitle &&
+    !executiveSummary &&
+    !keyAttributes.length &&
+    !mainSections.length
+  ) {
+    return null;
+  }
+
+  return {
+    officialTitle: officialTitle || "Documento",
+    documentType: documentType || "documento informativo",
+    executiveSummary,
+    keyAttributes,
+    mainSections,
+  };
+}
+
+function normalizeDocumentContent(
+  payload: DocumentContentDto = {},
+): DocumentContentView {
+  const markdown = payload.markdown || payload.content || "";
+  return {
+    documentId: payload.document_id || "",
+    filename: payload.filename || "documento",
+    content: payload.content || markdown,
+    markdown,
+    chunkCount: Number(payload.chunk_count || 0),
+    mimeType: payload.mime_type || "text/plain",
+    status: payload.status || "PROCESSED",
+    markdownIsFallback: Boolean(payload.markdown_is_fallback),
+    markdownEditedManually: Boolean(payload.markdown_edited_manually),
+    markdownUpdatedAt: payload.markdown_updated_at || null,
+    documentProfile: normalizeDocumentProfile(payload.document_profile),
+    processingError: payload.processing_error || null,
+    canManage: Boolean(payload.can_manage),
+    allowDownload: payload.allow_download !== false,
+  };
+}
+
+function normalizeDocumentIssue(
+  issue: DocumentIssueDto = {},
+): DocumentIssueItem {
+  return {
+    documentId: issue.document_id || "",
+    filename: issue.filename || "documento",
+    mimeType: issue.mime_type || "application/octet-stream",
+    status: issue.status || "FAILED",
+    processingError: issue.processing_error || null,
+    createdAt: issue.created_at || "",
+    updatedAt: issue.updated_at || "",
+    canManage: Boolean(issue.can_manage),
+    canDelete: Boolean(issue.can_delete),
   };
 }
 

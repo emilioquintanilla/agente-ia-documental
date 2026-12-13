@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS documents (
     status TEXT NOT NULL DEFAULT 'PENDING',
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     document_profile JSONB,
+    extracted_markdown TEXT,
+    markdown_edited_manually BOOLEAN NOT NULL DEFAULT FALSE,
+    markdown_updated_at TIMESTAMPTZ,
     processing_error TEXT,
     processed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -35,7 +38,10 @@ ALTER TABLE documents
     ADD COLUMN IF NOT EXISTS requires_signature BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS allow_download BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
-    ADD COLUMN IF NOT EXISTS document_profile JSONB;
+    ADD COLUMN IF NOT EXISTS document_profile JSONB,
+    ADD COLUMN IF NOT EXISTS extracted_markdown TEXT,
+    ADD COLUMN IF NOT EXISTS markdown_edited_manually BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS markdown_updated_at TIMESTAMPTZ;
 
 UPDATE documents
 SET

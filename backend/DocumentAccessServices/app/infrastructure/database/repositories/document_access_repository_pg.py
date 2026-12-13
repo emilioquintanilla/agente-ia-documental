@@ -4,9 +4,18 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
-from app.config.security import is_superadmin_user, tenant_ids_for_role, tenant_memberships, user_groups, user_id
-from app.domain.documents import DocumentContent, DocumentDeletion, DocumentFile
+from app.config.security import (
+    active_tenant_id,
+    has_active_permission,
+    is_superadmin_user,
+    tenant_ids_for_role,
+    tenant_memberships,
+    user_groups,
+    user_id,
+)
+from app.domain.documents import DocumentContent, DocumentDeletion, DocumentFile, DocumentIssue
 from app.shared.constants import MAX_CONTENT_CHARACTERS
+from app.shared.error_messages import format_processing_error
 from app.shared.errors import ConflictError, PayloadTooLarge, ValidationError
 from app.infrastructure.database.models import (
     AuditLogModel,
@@ -20,6 +29,8 @@ from app.infrastructure.database.models import (
     TenantMembershipModel,
     TenantModel,
 )
+
+ISSUE_STATUSES = ("FAILED", "PENDING", "PROCESSING", "REINDEX_REQUIRED")
 
 
 class DocumentAccessRepositoryPg:
@@ -38,37 +49,73 @@ class DocumentAccessRepositoryPg:
         if document is None:
             return None
 
-        chunks = (
-            self._session.query(
-                func.left(DocumentEmbeddingModel.chunk_content, MAX_CONTENT_CHARACTERS + 1).label("chunk_content"),
+        persisted_markdown = document.extracted_markdown
+        if persisted_markdown is not None and persisted_markdown.strip():
+            if len(persisted_markdown) > MAX_CONTENT_CHARACTERS:
+                raise PayloadTooLarge("Document content exceeds 2,000,000 characters.")
+            chunk_count = int(
+                self._session.query(func.count(DocumentEmbeddingModel.chunk_index))
+                .filter(DocumentEmbeddingModel.document_id == document_id)
+                .scalar()
+                or 0
             )
-            .join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
-            .filter(DocumentEmbeddingModel.document_id == document_id)
-        )
-        chunks = self._apply_access_filter(chunks).order_by(
-            DocumentEmbeddingModel.chunk_index.asc(),
-        ).limit(max_chunks)
-        parts = []
-        character_count = 0
-        chunk_count = 0
-        with self._session.execute(chunks.statement, execution_options={"yield_per": 1}) as rows:
-            for row in rows:
-                content = row.chunk_content.strip()
-                character_count += len(row.chunk_content)
-                if content and parts:
-                    character_count += 2
-                if character_count > MAX_CONTENT_CHARACTERS:
-                    raise PayloadTooLarge("Document content exceeds 2,000,000 characters.")
-                if content:
-                    parts.append(content)
-                chunk_count += 1
+            content_text = persisted_markdown
+            markdown_is_fallback = False
+        else:
+            chunks = (
+                self._session.query(
+                    func.left(DocumentEmbeddingModel.chunk_content, MAX_CONTENT_CHARACTERS + 1).label("chunk_content"),
+                )
+                .join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
+                .filter(DocumentEmbeddingModel.document_id == document_id)
+            )
+            chunks = self._apply_access_filter(chunks).order_by(
+                DocumentEmbeddingModel.chunk_index.asc(),
+            ).limit(max_chunks)
+            parts = []
+            character_count = 0
+            chunk_count = 0
+            with self._session.execute(chunks.statement, execution_options={"yield_per": 1}) as rows:
+                for row in rows:
+                    content = row.chunk_content.strip()
+                    character_count += len(row.chunk_content)
+                    if content and parts:
+                        character_count += 2
+                    if character_count > MAX_CONTENT_CHARACTERS:
+                        raise PayloadTooLarge("Document content exceeds 2,000,000 characters.")
+                    if content:
+                        parts.append(content)
+                    chunk_count += 1
+            content_text = "\n\n".join(parts)
+            markdown_is_fallback = bool(content_text)
 
         return DocumentContent(
             document_id=str(document.document_id),
             filename=document.filename,
-            content="\n\n".join(parts),
+            content=content_text,
             chunk_count=chunk_count,
+            mime_type=document.mime_type,
+            status=document.status,
+            markdown=content_text,
+            markdown_is_fallback=markdown_is_fallback,
+            markdown_edited_manually=bool(document.markdown_edited_manually),
+            markdown_updated_at=document.markdown_updated_at,
+            document_profile=document.document_profile if isinstance(document.document_profile, dict) else None,
+            processing_error=format_processing_error(document.processing_error),
+            can_manage=self._can_manage_document(document),
+            allow_download=self._can_download_document(document),
         )
+
+    def list_issues(self, limit: int = 50, offset: int = 0) -> list[DocumentIssue]:
+        rows = (
+            self._accessible_documents_query()
+            .filter(DocumentModel.status.in_(ISSUE_STATUSES))
+            .order_by(DocumentModel.updated_at.desc(), DocumentModel.document_id.desc())
+            .limit(limit)
+            .offset(offset)
+            .all()
+        )
+        return [self._to_issue(document) for document in rows]
 
     def prepare_deletion(self, document_id: str) -> DocumentDeletion | None:
         owner_id = func.coalesce(DocumentModel.owner_user_id, DocumentModel.metadata_["owner_user_id"].astext)
@@ -352,6 +399,9 @@ class DocumentAccessRepositoryPg:
         document = self._accessible_documents_query().filter(DocumentModel.document_id == document_id).first()
         if document is None:
             return False
+        return self._can_download_document(document)
+
+    def _can_download_document(self, document: DocumentModel) -> bool:
         if is_superadmin_user(self._current_user):
             return True
         tenant_id = document.tenant_id if document.tenant_id is not None else (document.metadata_ or {}).get("tenant_id")
@@ -364,12 +414,33 @@ class DocumentAccessRepositoryPg:
         assignment = (
             self._session.query(DocumentAssignmentModel)
             .filter(
-                DocumentAssignmentModel.document_id == document_id,
+                DocumentAssignmentModel.document_id == document.document_id,
                 DocumentAssignmentModel.assigned_to_user_id == current_user_id,
             )
             .first()
         )
         return bool(assignment and assignment.allow_download and assignment.status not in ("CANCELLED", "EXPIRED"))
+
+    def _can_manage_document(self, document: DocumentModel) -> bool:
+        metadata = document.metadata_ or {}
+        tenant_id = str(document.tenant_id if document.tenant_id is not None else (metadata.get("tenant_id") or ""))
+        owner_id = str(document.owner_user_id if document.owner_user_id is not None else (metadata.get("owner_user_id") or ""))
+        return bool(
+            is_superadmin_user(self._current_user)
+            or user_id(self._current_user) == owner_id
+            or (tenant_id and tenant_id in tenant_ids_for_role(self._current_user, "TENANT_ADMIN"))
+            or (tenant_id and tenant_id == active_tenant_id(self._current_user) and has_active_permission(self._current_user, "manage_documents"))
+        )
+
+    def _can_delete_document(self, document: DocumentModel) -> bool:
+        metadata = document.metadata_ or {}
+        tenant_id = str(document.tenant_id if document.tenant_id is not None else (metadata.get("tenant_id") or ""))
+        owner_id = str(document.owner_user_id if document.owner_user_id is not None else (metadata.get("owner_user_id") or ""))
+        return bool(
+            is_superadmin_user(self._current_user)
+            or user_id(self._current_user) == owner_id
+            or (tenant_id and tenant_id in tenant_ids_for_role(self._current_user, "TENANT_ADMIN"))
+        )
 
     def record_document_event(self, document_id: str, action: str, metadata: dict | None = None) -> None:
         document = self._session.get(DocumentModel, document_id)
@@ -571,4 +642,17 @@ class DocumentAccessRepositoryPg:
             processed_at=document.processed_at,
             created_at=document.created_at,
             updated_at=document.updated_at,
+        )
+
+    def _to_issue(self, document: DocumentModel) -> DocumentIssue:
+        return DocumentIssue(
+            document_id=str(document.document_id),
+            filename=document.filename,
+            mime_type=document.mime_type,
+            status=document.status,
+            processing_error=format_processing_error(document.processing_error),
+            created_at=document.created_at,
+            updated_at=document.updated_at,
+            can_manage=self._can_manage_document(document),
+            can_delete=self._can_delete_document(document),
         )
