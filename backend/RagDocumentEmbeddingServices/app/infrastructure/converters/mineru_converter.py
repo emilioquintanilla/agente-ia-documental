@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -50,8 +51,39 @@ _MISSING_MODEL_MARKERS = (
     "model_not_found",
 )
 
+# Linear-time patterns to strip inline Base64 images emitted by Markdown converters without touching
+# real prose, headings, or Markdown tables.
+_MD_DATA_IMAGE_RE = re.compile(
+    r"!\[[^\]]*\]\(\s*<?data:image/[^)]+\)",
+    re.IGNORECASE,
+)
+_HTML_DATA_IMG_RE = re.compile(
+    r"<img\b[^>]*\bsrc\s*=\s*(?:\"data:image/[^\"]*\"|'data:image/[^']*'|data:image/[^\s>]+)[^>]*>",
+    re.IGNORECASE,
+)
+_MD_REF_DATA_IMAGE_RE = re.compile(
+    r"^\s*\[[^\]]+\]:\s*<?data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+>?\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_RAW_DATA_IMAGE_URI_RE = re.compile(
+    r"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+",
+    re.IGNORECASE,
+)
+_EXCESS_BLANK_LINES_RE = re.compile(r"\n{3,}")
+
 # Strict concurrency = 1 to protect 2 vCPU / 4 GB RAM hosts from parallel MinerU memory spikes.
 _MINERU_SUBPROCESS_LOCK = threading.Lock()
+
+
+def strip_embedded_images(markdown: str) -> str:
+    """Removes inline Base64 image payloads from Markdown/HTML while preserving text, headings, and tables."""
+    if not markdown or "data:image/" not in markdown.lower():
+        return markdown
+    cleaned = _MD_DATA_IMAGE_RE.sub("", markdown)
+    cleaned = _HTML_DATA_IMG_RE.sub("", cleaned)
+    cleaned = _MD_REF_DATA_IMAGE_RE.sub("", cleaned)
+    cleaned = _RAW_DATA_IMAGE_URI_RE.sub("", cleaned)
+    return _EXCESS_BLANK_LINES_RE.sub("\n\n", cleaned)
 
 
 def normalize_tier(raw_tier: str | None, *, fallback: str = DEFAULT_PARSER_TIER) -> str:
@@ -101,9 +133,18 @@ def build_mineru_env(
     if clean_source not in {"local", "huggingface", "modelscope", "auto"}:
         clean_source = "local"
 
+    home_root = Path(mineru_home or DEFAULT_MINERU_HOME)
+    cache_root = home_root / ".cache"
+    hf_home = cache_root / "huggingface"
+    hf_xet_cache = hf_home / "xet"
+
     env.update(
         {
-            "MINERU_HOME": mineru_home or DEFAULT_MINERU_HOME,
+            "HOME": str(home_root),
+            "XDG_CACHE_HOME": str(cache_root),
+            "HF_HOME": str(hf_home),
+            "HF_XET_CACHE": str(hf_xet_cache),
+            "MINERU_HOME": str(home_root),
             "MINERU_MODEL_SOURCE": clean_source,
             "MINERU_MALLOC_TRIM": "1",
             "MINERU_MODEL_ONNX_DEVICE": "cpu",
@@ -292,7 +333,18 @@ class MinerUConverter:
 
                 markdown = _read_markdown_output(output_path)
 
-        normalized = normalize_text(markdown)
-        if len(normalized) > MAX_EXTRACTED_CHARACTERS:
+        raw_chars = len(markdown)
+        sanitized_markdown = strip_embedded_images(markdown)
+        normalized = normalize_text(sanitized_markdown)
+        sanitized_chars = len(normalized)
+        if sanitized_chars > MAX_EXTRACTED_CHARACTERS:
+            logger.warning(
+                "Converted document exceeded MAX_EXTRACTED_CHARACTERS=%d "
+                "(tier=%s, raw_chars=%d, sanitized_chars=%d).",
+                MAX_EXTRACTED_CHARACTERS,
+                effective_tier,
+                raw_chars,
+                sanitized_chars,
+            )
             raise ExtractionError("Document exceeds the extracted text limit.")
         return normalized

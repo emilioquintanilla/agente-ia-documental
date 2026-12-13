@@ -6,6 +6,7 @@ from app.infrastructure.converters.mineru_converter import (
     build_mineru_command,
     build_mineru_env,
     resolve_effective_tier,
+    strip_embedded_images,
 )
 from app.infrastructure.converters.pass_through_converter import PassThroughConverter
 
@@ -18,4 +19,5 @@ __all__ = [
     "build_mineru_command",
     "build_mineru_env",
     "resolve_effective_tier",
+    "strip_embedded_images",
 ]
