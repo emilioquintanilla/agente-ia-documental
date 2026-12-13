@@ -107,6 +107,53 @@ def test_profile_generator_parses_markdown_fenced_json_and_normalizes_schema():
     assert captured_requests[0]["response_format"] == {"type": "json_object"}
 
 
+def test_profile_generator_sends_explicit_user_agent_and_accept_headers():
+    captured_headers: list[dict[str, str]] = []
+
+    def fake_urlopen(req, timeout=0):
+        captured_headers.append(
+            {
+                "user_agent": req.get_header("User-agent") or "",
+                "accept": req.get_header("Accept") or "",
+                "content_type": req.get_header("Content-type") or "",
+            }
+        )
+        return _FakeHTTPResponse(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "official_title": "Documento A",
+                                    "document_type": "manual",
+                                    "executive_summary": "Resumen sintético de verificación.",
+                                    "key_attributes": {"Plazo": "10 días"},
+                                    "main_sections": ["1. Alcance"],
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        )
+
+    gen = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        urlopen_fn=fake_urlopen,
+        sleep_fn=lambda _: None,
+    )
+    profile = gen.generate(
+        filename="Documento_A.md",
+        chunks=[_chunk(0, "Plazo: 10 días hábiles para revisión interna.", "1. Alcance")],
+    )
+    assert profile is not None
+    assert len(captured_headers) == 1
+    assert captured_headers[0]["user_agent"] == "KronDocs-Worker/1.0"
+    assert captured_headers[0]["accept"] == "application/json"
+    assert captured_headers[0]["content_type"] == "application/json"
+
+
 def test_profile_generator_retries_on_http_429_with_backoff_and_succeeds():
     attempts = 0
     sleeps: list[float] = []
