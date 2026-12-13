@@ -91,6 +91,8 @@ class VectorRepositoryPgVector:
             vec_base = self._apply_access_filter(vec_base)
             if document_ids:
                 vec_base = vec_base.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            else:
+                vec_base = self._apply_active_lifecycle_filter(vec_base)
             ranked_vec_sq = vec_base.filter(score >= min_score).subquery("ranked_vec")
             vector_rows = (
                 self._session.query(
@@ -118,6 +120,8 @@ class VectorRepositoryPgVector:
             statement = self._apply_access_filter(statement)
             if document_ids:
                 statement = statement.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            else:
+                statement = self._apply_active_lifecycle_filter(statement)
             vector_rows = statement.filter(score >= min_score).order_by(distance.asc()).limit(candidate_limit).all()
 
         vector_results = [
@@ -161,6 +165,8 @@ class VectorRepositoryPgVector:
             fts_base = self._apply_access_filter(fts_base)
             if document_ids:
                 fts_base = fts_base.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            else:
+                fts_base = self._apply_active_lifecycle_filter(fts_base)
             ranked_fts_sq = fts_base.filter(DocumentEmbeddingModel.content_tsv.op("@@")(ts_query)).subquery("ranked_fts")
             fts_rows = (
                 self._session.query(
@@ -190,6 +196,8 @@ class VectorRepositoryPgVector:
             fts_stmt = self._apply_access_filter(fts_stmt)
             if document_ids:
                 fts_stmt = fts_stmt.filter(DocumentEmbeddingModel.document_id.in_(document_ids))
+            else:
+                fts_stmt = self._apply_active_lifecycle_filter(fts_stmt)
             fts_rows = (
                 fts_stmt.filter(DocumentEmbeddingModel.content_tsv.op("@@")(ts_query))
                 .order_by(fts_rank.desc())
@@ -307,13 +315,14 @@ class VectorRepositoryPgVector:
         self,
         limit: int = 24,
     ) -> list[tuple[str, str]]:
-        """Lists distinct indexed document_id and filename pairs accessible to the current user."""
+        """Lists distinct indexed ACTIVE document_id and filename pairs accessible to the current user."""
         filename_expr = func.min(DocumentEmbeddingModel.metadata_["filename"].astext).label("filename")
         statement = self._session.query(
             DocumentEmbeddingModel.document_id,
             filename_expr,
         ).join(DocumentModel, DocumentEmbeddingModel.document_id == DocumentModel.document_id)
         statement = self._apply_access_filter(statement)
+        statement = self._apply_active_lifecycle_filter(statement)
         rows = (
             statement.group_by(DocumentEmbeddingModel.document_id)
             .order_by(DocumentEmbeddingModel.document_id.asc())
@@ -418,6 +427,8 @@ class VectorRepositoryPgVector:
         statement = statement.filter(DocumentModel.document_profile.is_not(None))
         if unique_ids:
             statement = statement.filter(DocumentModel.document_id.in_(unique_ids))
+        else:
+            statement = self._apply_active_lifecycle_filter(statement)
         rows = statement.order_by(DocumentModel.document_id.asc()).limit(max(1, limit)).all()
 
         records: list[DocumentProfileRecord] = []
@@ -433,6 +444,101 @@ class VectorRepositoryPgVector:
                 )
             )
         return records
+
+    def get_lifecycle_warnings(self, document_ids: list[str]) -> list[dict]:
+        """Returns warnings for explicitly selected DRAFT/SUPERSEDED documents plus any current ACTIVE sibling."""
+        unique_ids = list(dict.fromkeys(doc_id for doc_id in document_ids if doc_id))
+        if not unique_ids:
+            return []
+
+        statement = self._session.query(
+            DocumentModel.document_id,
+            DocumentModel.filename,
+            DocumentModel.lifecycle_status,
+            DocumentModel.version_group_id,
+            DocumentModel.version_number,
+        )
+        statement = self._apply_access_filter(statement)
+        flagged_rows = (
+            statement.filter(
+                DocumentModel.document_id.in_(unique_ids),
+                DocumentModel.lifecycle_status.in_(("DRAFT", "SUPERSEDED")),
+            )
+            .order_by(DocumentModel.document_id.asc())
+            .all()
+        )
+        if not flagged_rows:
+            return []
+
+        group_ids = list(
+            dict.fromkeys(
+                str(row.version_group_id or row.document_id)
+                for row in flagged_rows
+                if (row.version_group_id or row.document_id)
+            )
+        )
+        active_by_group: dict[str, tuple[str, str, int]] = {}
+        if group_ids:
+            active_stmt = self._session.query(
+                DocumentModel.version_group_id,
+                DocumentModel.document_id,
+                DocumentModel.filename,
+                DocumentModel.version_number,
+            )
+            active_stmt = self._apply_access_filter(active_stmt)
+            active_stmt = self._apply_active_lifecycle_filter(active_stmt)
+            active_rows = (
+                active_stmt.filter(DocumentModel.version_group_id.in_(group_ids))
+                .order_by(DocumentModel.version_number.desc(), DocumentModel.document_id.asc())
+                .all()
+            )
+            for active_row in active_rows:
+                group_key = str(active_row.version_group_id or active_row.document_id)
+                if group_key not in active_by_group:
+                    active_by_group[group_key] = (
+                        str(active_row.document_id),
+                        str(active_row.filename or ""),
+                        int(active_row.version_number or 1),
+                    )
+
+        warnings: list[dict] = []
+        for row in flagged_rows:
+            group_key = str(row.version_group_id or row.document_id)
+            active_info = active_by_group.get(group_key)
+            status_code = str(row.lifecycle_status or "").upper()
+            status_label = "Borrador" if status_code == "DRAFT" else "Obsoleto"
+            version_number = int(row.version_number or 1)
+            filename = str(row.filename or "")
+            if active_info is not None:
+                active_doc_id, active_filename, active_version = active_info
+                message = (
+                    f"{filename} (v{version_number}) está en estado {status_label}. "
+                    f"La versión vigente actual es v{active_version} ({active_filename})."
+                )
+            else:
+                active_doc_id, active_filename, active_version = None, None, None
+                message = f"{filename} (v{version_number}) está en estado {status_label}."
+
+            warnings.append(
+                {
+                    "document_id": str(row.document_id),
+                    "filename": filename,
+                    "lifecycle_status": status_code,
+                    "version_number": version_number,
+                    "active_document_id": active_doc_id,
+                    "active_filename": active_filename,
+                    "active_version_number": active_version,
+                    "message": message,
+                }
+            )
+        return warnings
+
+    @staticmethod
+    def _apply_active_lifecycle_filter(statement):
+        return statement.filter(
+            DocumentModel.status == "PROCESSED",
+            DocumentModel.lifecycle_status == "ACTIVE",
+        )
 
     def _apply_access_filter(self, statement):
         if is_superadmin_user(self._current_user):

@@ -866,6 +866,22 @@ export function DocumentSearchPage({
                   onQueryChange={search.setQuery}
                   onSearch={search.runSearch}
                 />
+                <label className="documents-lifecycle-filter">
+                  <span className="sr-only">Filtrar por vigencia</span>
+                  <select
+                    aria-label="Filtrar por vigencia"
+                    className="documents-lifecycle-select"
+                    value={search.lifecycleStatus}
+                    onChange={(event) =>
+                      void search.setLifecycleStatus(event.target.value)
+                    }
+                  >
+                    <option value="ACTIVE">Vigentes</option>
+                    <option value="DRAFT">Borradores</option>
+                    <option value="SUPERSEDED">Obsoletos / Histórico</option>
+                    <option value="ALL">Todas las vigencias</option>
+                  </select>
+                </label>
                 <div
                   className="layout-toggle-group"
                   role="group"
@@ -1206,13 +1222,19 @@ export function DocumentSearchPage({
           documentClient={documentClient}
           onClose={closePreview}
           onDownload={downloadSelectedDocument}
-          onDocumentUpdated={() =>
-            Promise.all([
+          onSelectDocument={setViewerDocument}
+          onDocumentUpdated={async (createdDocument) => {
+            if (createdDocument && library.selectedFolder) {
+              await library
+                .moveDocument(createdDocument, library.selectedFolder.folderId)
+                .catch(() => false);
+            }
+            await Promise.all([
               search.runSearch(),
               library.refreshLibrary(),
               issues.reload(),
-            ]).then(() => undefined)
-          }
+            ]);
+          }}
         />
         <ConfirmModal
           isOpen={deleteModal.open}

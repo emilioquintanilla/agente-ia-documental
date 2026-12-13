@@ -47,6 +47,7 @@ class IngestExistingDocument:
         force_reconvert: bool = False,
         override_markdown: str | None = None,
         actor_user_id: str | None = None,
+        promote_to_active: bool = False,
     ) -> int:
         clean_override = _sanitize_manual_markdown(override_markdown) if override_markdown is not None else None
         filename = ""
@@ -88,6 +89,27 @@ class IngestExistingDocument:
                 "storage_path": document.storage_path,
             }
             created_chunks = self._embedding_creator.execute(document_id=document_id, text=text, metadata=metadata) or []
+
+            if promote_to_active:
+                promoter = getattr(self._document_writer, "promote_version_in_active_transaction", None)
+                if callable(promoter):
+                    superseded_ids = promoter(document_id)
+                    if callable(audit_recorder):
+                        audit_recorder(
+                            tenant_id=document.tenant_id,
+                            actor_user_id=actor_user_id,
+                            action="DOCUMENT_LIFECYCLE_UPDATED",
+                            resource_id=document_id,
+                            metadata={
+                                "filename": document.filename,
+                                "version_group_id": document.version_group_id or document_id,
+                                "version_number": document.version_number,
+                                "previous_lifecycle_status": document.lifecycle_status,
+                                "new_lifecycle_status": "ACTIVE",
+                                "superseded_document_ids": superseded_ids,
+                                "version_note": document.version_note,
+                            },
+                        )
 
             if callable(audit_recorder):
                 if clean_override is not None:

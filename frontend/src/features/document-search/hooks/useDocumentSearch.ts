@@ -16,11 +16,17 @@ export function useDocumentSearch(apiClient: MaybeClient) {
     client: apiClient,
     query: "",
     status: "PROCESSED",
+    lifecycleStatus: "ACTIVE",
   });
   const current =
     filters.client === apiClient
       ? filters
-      : { client: apiClient, query: "", status: "PROCESSED" };
+      : {
+          client: apiClient,
+          query: "",
+          status: "PROCESSED",
+          lifecycleStatus: "ACTIVE",
+        };
   useEffect(() => {
     controller.start();
     return () => controller.dispose();
@@ -29,12 +35,22 @@ export function useDocumentSearch(apiClient: MaybeClient) {
     ...state,
     query: current.query,
     status: current.status,
+    lifecycleStatus: current.lifecycleStatus,
     setQuery: (query: string) => setFilters({ ...current, query }),
     setStatus: (status: string) => setFilters({ ...current, status }),
+    setLifecycleStatus: (lifecycleStatus: string) => {
+      setFilters({ ...current, lifecycleStatus });
+      return controller.runSearch({
+        query: current.query,
+        status: current.status,
+        lifecycleStatus,
+      });
+    },
     runSearch: (next: SearchFilters = {}) =>
       controller.runSearch({
         query: current.query,
         status: current.status,
+        lifecycleStatus: current.lifecycleStatus,
         ...next,
       }),
   };

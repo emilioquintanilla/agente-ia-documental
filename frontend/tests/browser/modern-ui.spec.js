@@ -119,6 +119,21 @@ async function prepare(page, { authenticated = true, theme = "light" } = {}) {
       )
     )
       return json(pageOf([]));
+    if (path.includes("/documents/") && path.endsWith("/versions"))
+      return json({
+        version_group_id: sampleDocument.document_id,
+        items: [
+          {
+            ...sampleDocument,
+            lifecycle_status: "ACTIVE",
+            version_group_id: sampleDocument.document_id,
+            version_number: 1,
+            supersedes_document_id: null,
+            version_note: null,
+            is_current: true,
+          },
+        ],
+      });
     if (path.endsWith("/google-drive/connection"))
       return json({ connected: false, enabled: false, version: 0 });
     if (path.endsWith("/conversations"))

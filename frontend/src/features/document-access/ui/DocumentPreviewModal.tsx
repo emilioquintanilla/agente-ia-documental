@@ -1,18 +1,34 @@
+import {
+  formatLifecycleLabel,
+  formatVersionBadge,
+  lifecycleBadgeClass,
+  normalizeLifecycleStatus,
+  type LifecycleStatusCode,
+} from "@/entities/document/lib/lifecycle.ts";
 import type {
   DocumentContentView,
   DocumentItem,
+  DocumentVersionItem,
 } from "@/entities/document/model/types.ts";
 import { SafeMarkdown } from "@/features/chat/ui/SafeMarkdown.tsx";
 import {
   getDocumentContent,
   getDocumentPreview,
   isOfficeBinaryDocument,
+  listDocumentVersions,
   resolveInitialViewerTab,
 } from "@/features/document-access/api/document-access.api.ts";
 import {
   reprocessDocument,
+  updateDocumentLifecycle,
   updateDocumentMarkdown,
+  uploadDocumentVersion,
 } from "@/features/documents/api/document.api.ts";
+import {
+  isSupportedDocumentFile,
+  SUPPORTED_DOCUMENT_ACCEPT,
+  SUPPORTED_DOCUMENT_FORMATS_LABEL,
+} from "@/features/documents/lib/supported-formats.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { toError } from "@/shared/lib/errors.ts";
@@ -23,15 +39,23 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
+  History,
   Pencil,
   RefreshCw,
   Save,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
-type ViewerTab = "original" | "markdown" | "profile";
+type ViewerTab = "original" | "markdown" | "profile" | "versions";
 
 interface OriginalPreviewState {
   url: string | null;
@@ -49,6 +73,7 @@ export function DocumentPreviewModal({
   onClose,
   onDownload,
   onDocumentUpdated,
+  onSelectDocument,
   page,
   section,
   highlightText,
@@ -58,7 +83,8 @@ export function DocumentPreviewModal({
   documentClient: MaybeClient;
   onClose: () => void;
   onDownload: (document: DocumentItem) => void;
-  onDocumentUpdated?: () => void | Promise<void>;
+  onDocumentUpdated?: (createdDocument?: DocumentItem) => void | Promise<void>;
+  onSelectDocument?: (document: DocumentItem) => void;
   page?: number | null;
   section?: string | null;
   highlightText?: string | null;
@@ -80,9 +106,23 @@ export function DocumentPreviewModal({
   const [isEditing, setIsEditing] = useState(false);
   const [draftMarkdown, setDraftMarkdown] = useState("");
   const [confirmReprocess, setConfirmReprocess] = useState(false);
-  const [busyAction, setBusyAction] = useState<"" | "save" | "reprocess">("");
+  const [busyAction, setBusyAction] = useState<
+    "" | "save" | "reprocess" | "lifecycle" | "uploadVersion"
+  >("");
   const [statusMessage, setStatusMessage] = useState("");
   const [actionError, setActionError] = useState("");
+  const [versions, setVersions] = useState<DocumentVersionItem[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState("");
+  const [selectedLifecycle, setSelectedLifecycle] =
+    useState<LifecycleStatusCode>("ACTIVE");
+  const [lifecycleNote, setLifecycleNote] = useState("");
+  const [versionFile, setVersionFile] = useState<File | null>(null);
+  const [versionTargetLifecycle, setVersionTargetLifecycle] = useState<
+    "ACTIVE" | "DRAFT"
+  >("ACTIVE");
+  const [newVersionNote, setNewVersionNote] = useState("");
+  const versionFileInputRef = useRef<HTMLInputElement>(null);
 
   const loadContent = useCallback(
     async (docId: string) => {
@@ -92,12 +132,35 @@ export function DocumentPreviewModal({
         const result = await getDocumentContent(documentAccessClient, docId);
         setContentData(result);
         setDraftMarkdown(result.markdown || "");
+        setSelectedLifecycle(normalizeLifecycleStatus(result.lifecycleStatus));
+        setLifecycleNote(result.versionNote || "");
         return result;
       } catch (caughtError) {
         setContentError(toError(caughtError).message);
         return null;
       } finally {
         setContentLoading(false);
+      }
+    },
+    [documentAccessClient],
+  );
+
+  const loadVersions = useCallback(
+    async (docId: string) => {
+      setVersionsLoading(true);
+      setVersionsError("");
+      try {
+        const response = await listDocumentVersions(
+          documentAccessClient,
+          docId,
+        );
+        setVersions(response.items);
+        return response.items;
+      } catch (caughtError) {
+        setVersionsError(toError(caughtError).message);
+        return [];
+      } finally {
+        setVersionsLoading(false);
       }
     },
     [documentAccessClient],
@@ -121,6 +184,16 @@ export function DocumentPreviewModal({
     setActionError("");
     setContentData(null);
     setDraftMarkdown("");
+    setVersions([]);
+    setVersionsError("");
+    setSelectedLifecycle(normalizeLifecycleStatus(document.lifecycleStatus));
+    setLifecycleNote(document.versionNote || "");
+    setVersionFile(null);
+    setVersionTargetLifecycle("ACTIVE");
+    setNewVersionNote("");
+    if (versionFileInputRef.current) {
+      versionFileInputRef.current.value = "";
+    }
 
     void loadContent(document.documentId);
 
@@ -205,6 +278,11 @@ export function DocumentPreviewModal({
     };
   }, [document, documentAccessClient, loadContent]);
 
+  useEffect(() => {
+    if (!document || activeTab !== "versions") return;
+    void loadVersions(document.documentId);
+  }, [activeTab, document, loadVersions]);
+
   if (!document) return null;
 
   const effectiveMime = (
@@ -235,6 +313,16 @@ export function DocumentPreviewModal({
       : originalPreview.url;
   const allowDownload = contentData ? contentData.allowDownload : true;
   const canManage = Boolean(contentData?.canManage);
+  const effectiveLifecycle = normalizeLifecycleStatus(
+    contentData?.lifecycleStatus || document.lifecycleStatus,
+  );
+  const effectiveVersionNumber =
+    contentData?.versionNumber ?? document.versionNumber ?? 1;
+  const effectiveStatus = (
+    contentData?.status ||
+    document.status ||
+    "PROCESSED"
+  ).toUpperCase();
 
   async function handleSaveMarkdown() {
     if (!document || busyAction) return;
@@ -290,6 +378,112 @@ export function DocumentPreviewModal({
     }
   }
 
+  async function handleUpdateLifecycle(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!document || busyAction) return;
+    if (selectedLifecycle === "ACTIVE" && effectiveStatus !== "PROCESSED") {
+      setActionError(
+        "Solo puedes marcar como Vigente un documento que haya terminado su procesamiento (PROCESSED).",
+      );
+      return;
+    }
+    setBusyAction("lifecycle");
+    setActionError("");
+    setStatusMessage("");
+    try {
+      const updated = await updateDocumentLifecycle(
+        documentClient,
+        document.documentId,
+        {
+          lifecycleStatus: selectedLifecycle,
+          versionNote: lifecycleNote,
+        },
+      );
+      await Promise.all([
+        loadContent(document.documentId),
+        loadVersions(document.documentId),
+      ]);
+      const demotedNote =
+        updated.demotedDocumentIds.length > 0
+          ? " La versión vigente anterior pasó automáticamente a Obsoleto."
+          : "";
+      setStatusMessage(
+        `Vigencia actualizada a ${formatLifecycleLabel(updated.lifecycleStatus)}.${demotedNote}`,
+      );
+      await onDocumentUpdated?.();
+    } catch (caughtError) {
+      setActionError(toError(caughtError).message);
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function handleUploadNewVersion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!document || busyAction) return;
+    if (!versionFile) {
+      setActionError("Selecciona un archivo para crear la nueva versión.");
+      return;
+    }
+    if (!isSupportedDocumentFile(versionFile)) {
+      setActionError(
+        `Formato no soportado para «${versionFile.name}». Usa ${SUPPORTED_DOCUMENT_FORMATS_LABEL}.`,
+      );
+      return;
+    }
+    setBusyAction("uploadVersion");
+    setActionError("");
+    setStatusMessage("");
+    try {
+      const created = await uploadDocumentVersion(
+        documentClient,
+        document.documentId,
+        {
+          file: versionFile,
+          targetLifecycle: versionTargetLifecycle,
+          versionNote: newVersionNote,
+        },
+      );
+      setVersionFile(null);
+      setNewVersionNote("");
+      if (versionFileInputRef.current) {
+        versionFileInputRef.current.value = "";
+      }
+      const nextDocItem: DocumentItem = {
+        documentId: created.documentId,
+        filename: created.filename,
+        status: created.status,
+        mimeType: created.mimeType,
+        lifecycleStatus: created.lifecycleStatus,
+        versionGroupId: created.versionGroupId,
+        versionNumber: created.versionNumber,
+        supersedesDocumentId: created.supersedesDocumentId,
+        versionNote: created.versionNote,
+      };
+      await onDocumentUpdated?.(nextDocItem);
+      if (created.status.toUpperCase() === "PROCESSED") {
+        setStatusMessage(
+          `Versión v${created.versionNumber} creada en estado ${formatLifecycleLabel(created.lifecycleStatus)}.`,
+        );
+        if (onSelectDocument) {
+          onSelectDocument(nextDocItem);
+        } else {
+          await loadVersions(document.documentId);
+        }
+      } else {
+        await loadVersions(document.documentId);
+        setActionError(
+          `La versión v${created.versionNumber} se registró en Borrador con estado ${created.status}. La versión vigente anterior permaneció intacta.`,
+        );
+      }
+    } catch (caughtError) {
+      setActionError(toError(caughtError).message);
+      await loadVersions(document.documentId);
+    } finally {
+      setBusyAction("");
+    }
+  }
+
   return (
     <div className="document-preview-backdrop" role="presentation">
       <ModalDialog
@@ -299,10 +493,15 @@ export function DocumentPreviewModal({
       >
         <header className="document-preview-header">
           <div className="document-preview-title-wrap">
-            <p>
-              Visor documental
-              {page ? ` · Página ${page}` : ""}
-              {section ? ` · ${section}` : ""}
+            <p className="document-preview-eyebrow-row">
+              <span>
+                Visor documental
+                {page ? ` · Página ${page}` : ""}
+                {section ? ` · ${section}` : ""}
+              </span>
+              <span className={lifecycleBadgeClass(effectiveLifecycle)}>
+                {formatVersionBadge(effectiveVersionNumber, effectiveLifecycle)}
+              </span>
             </p>
             <h3>{originalPreview.filename || document.filename}</h3>
           </div>
@@ -376,6 +575,20 @@ export function DocumentPreviewModal({
           >
             <Sparkles size={15} />
             <span>Ficha documental</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "versions"}
+            className={`document-preview-tab ${activeTab === "versions" ? "active" : ""}`}
+            onClick={() => {
+              setActionError("");
+              setStatusMessage("");
+              setActiveTab("versions");
+            }}
+          >
+            <History size={15} />
+            <span>Versiones y vigencia</span>
           </button>
         </nav>
 
@@ -771,6 +984,245 @@ export function DocumentPreviewModal({
                   ) : null}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === "versions" && (
+            <div
+              className="document-preview-tab-panel document-preview-versions-pane"
+              role="tabpanel"
+            >
+              {statusMessage ? (
+                <div className="document-preview-banner ok" role="status">
+                  {statusMessage}
+                </div>
+              ) : null}
+
+              {actionError || versionsError ? (
+                <div className="document-preview-banner error" role="alert">
+                  {actionError || versionsError}
+                </div>
+              ) : null}
+
+              {canManage ? (
+                <div className="document-versions-admin-grid">
+                  <form
+                    className="document-versions-card"
+                    onSubmit={handleUpdateLifecycle}
+                  >
+                    <h4>Estado de vigencia</h4>
+                    <p className="document-versions-hint">
+                      Solo los documentos en estado <strong>Vigente</strong> se
+                      incluyen automáticamente en el chat global («Todos los
+                      documentos»). Al marcar esta versión como Vigente, la
+                      versión vigente previa de la serie pasará a Obsoleto.
+                    </p>
+                    <label className="document-versions-field">
+                      <span>Vigencia de v{effectiveVersionNumber}</span>
+                      <select
+                        aria-label="Estado de vigencia del documento"
+                        value={selectedLifecycle}
+                        disabled={Boolean(busyAction)}
+                        onChange={(event) =>
+                          setSelectedLifecycle(
+                            normalizeLifecycleStatus(event.target.value),
+                          )
+                        }
+                      >
+                        <option value="ACTIVE">Vigente</option>
+                        <option value="DRAFT">Borrador</option>
+                        <option value="SUPERSEDED">Obsoleto</option>
+                      </select>
+                    </label>
+                    <label className="document-versions-field">
+                      <span>Nota de control de cambios (opcional)</span>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        placeholder="Ej. Aprobado en revisión trimestral"
+                        value={lifecycleNote}
+                        disabled={Boolean(busyAction)}
+                        onChange={(event) =>
+                          setLifecycleNote(event.target.value)
+                        }
+                      />
+                    </label>
+                    <div className="document-versions-card-actions">
+                      <button
+                        type="submit"
+                        className="action-button-primary"
+                        disabled={Boolean(busyAction)}
+                      >
+                        <Save size={14} />{" "}
+                        {busyAction === "lifecycle"
+                          ? "Guardando vigencia…"
+                          : "Guardar vigencia"}
+                      </button>
+                    </div>
+                  </form>
+
+                  <form
+                    className="document-versions-card"
+                    onSubmit={handleUploadNewVersion}
+                  >
+                    <h4>Subir nueva versión</h4>
+                    <p className="document-versions-hint">
+                      Sube un archivo actualizado (
+                      {SUPPORTED_DOCUMENT_FORMATS_LABEL}
+                      ). Si la nueva versión falla durante la extracción, la
+                      versión vigente actual permanecerá intacta y operativa.
+                    </p>
+                    <label className="document-versions-field">
+                      <span>Archivo de nueva versión</span>
+                      <input
+                        ref={versionFileInputRef}
+                        type="file"
+                        accept={SUPPORTED_DOCUMENT_ACCEPT}
+                        disabled={Boolean(busyAction)}
+                        onChange={(event) =>
+                          setVersionFile(event.target.files?.[0] || null)
+                        }
+                      />
+                    </label>
+                    <label className="document-versions-field">
+                      <span>Estado al completar procesamiento</span>
+                      <select
+                        aria-label="Estado inicial de la nueva versión"
+                        value={versionTargetLifecycle}
+                        disabled={Boolean(busyAction)}
+                        onChange={(event) =>
+                          setVersionTargetLifecycle(
+                            event.target.value === "DRAFT" ? "DRAFT" : "ACTIVE",
+                          )
+                        }
+                      >
+                        <option value="ACTIVE">
+                          Publicar como Vigente (reemplaza la vigente actual)
+                        </option>
+                        <option value="DRAFT">
+                          Guardar como Borrador (sin reemplazar la vigente)
+                        </option>
+                      </select>
+                    </label>
+                    <label className="document-versions-field">
+                      <span>Nota de cambio (opcional)</span>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        placeholder="Ej. Actualización de plazos y condiciones"
+                        value={newVersionNote}
+                        disabled={Boolean(busyAction)}
+                        onChange={(event) =>
+                          setNewVersionNote(event.target.value)
+                        }
+                      />
+                    </label>
+                    <div className="document-versions-card-actions">
+                      <button
+                        type="submit"
+                        className="action-button-primary"
+                        disabled={Boolean(busyAction) || !versionFile}
+                      >
+                        <Upload size={14} />{" "}
+                        {busyAction === "uploadVersion"
+                          ? "Procesando nueva versión…"
+                          : "Subir nueva versión"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : null}
+
+              <section className="document-versions-timeline-section">
+                <div className="document-versions-timeline-header">
+                  <h4>Línea de tiempo de versiones</h4>
+                  <span className="document-preview-pill">
+                    {versions.length}{" "}
+                    {versions.length === 1 ? "versión" : "versiones"}
+                  </span>
+                </div>
+
+                {versionsLoading && !versions.length ? (
+                  <div className="document-preview-empty">
+                    Cargando historial de versiones…
+                  </div>
+                ) : versions.length > 0 ? (
+                  <ol className="document-versions-timeline">
+                    {versions.map((item) => (
+                      <li
+                        key={item.documentId}
+                        className={`document-version-row ${item.isCurrent ? "is-current" : ""}`}
+                      >
+                        <div className="document-version-main">
+                          <div className="document-version-title-line">
+                            <span
+                              className={lifecycleBadgeClass(
+                                item.lifecycleStatus,
+                              )}
+                            >
+                              {formatVersionBadge(
+                                item.versionNumber,
+                                item.lifecycleStatus,
+                              )}
+                            </span>
+                            <strong>{item.filename}</strong>
+                            {item.isCurrent ? (
+                              <span className="document-preview-pill accent">
+                                Abierta
+                              </span>
+                            ) : null}
+                            {item.status.toUpperCase() !== "PROCESSED" ? (
+                              <span className="document-preview-pill">
+                                {item.status}
+                              </span>
+                            ) : null}
+                          </div>
+                          {item.versionNote ? (
+                            <p className="document-version-note">
+                              {item.versionNote}
+                            </p>
+                          ) : null}
+                          <span className="document-version-date">
+                            Actualizado:{" "}
+                            {item.updatedAt
+                              ? formatDate(item.updatedAt)
+                              : "Reciente"}
+                          </span>
+                        </div>
+                        {!item.isCurrent && onSelectDocument ? (
+                          <button
+                            type="button"
+                            className="action-button-secondary"
+                            disabled={Boolean(busyAction)}
+                            onClick={() =>
+                              onSelectDocument({
+                                documentId: item.documentId,
+                                filename: item.filename,
+                                mimeType: item.mimeType,
+                                status: item.status,
+                                lifecycleStatus: item.lifecycleStatus,
+                                versionGroupId: item.versionGroupId,
+                                versionNumber: item.versionNumber,
+                                supersedesDocumentId: item.supersedesDocumentId,
+                                versionNote: item.versionNote,
+                                createdAt: item.createdAt,
+                                updatedAt: item.updatedAt,
+                                processedAt: item.processedAt,
+                              })
+                            }
+                          >
+                            Abrir v{item.versionNumber}
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <div className="document-preview-empty">
+                    Este documento cuenta únicamente con su versión inicial.
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </div>

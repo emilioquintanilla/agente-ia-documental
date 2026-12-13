@@ -20,7 +20,9 @@ BEGIN
 END
 $$;
 
-GRANT SELECT (document_id, tenant_id, owner_user_id, filename, mime_type, status, metadata, processed_at, created_at, updated_at)
+GRANT SELECT (document_id, tenant_id, owner_user_id, filename, mime_type, status, metadata,
+              lifecycle_status, version_group_id, version_number, supersedes_document_id, version_note,
+              processed_at, created_at, updated_at)
     ON public.documents TO document_search_runtime;
 GRANT SELECT (chunk_id, document_id, chunk_index, chunk_content, content_tsv, created_at)
     ON public.document_embeddings TO document_search_runtime;

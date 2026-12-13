@@ -13,6 +13,7 @@ class DocumentSearchRepository(Protocol):
         limit: int = 20,
         offset: int = 0,
         sort: str = "created_desc",
+        lifecycle_status: str | None = None,
     ) -> DocumentSearchResult:
         ...
 

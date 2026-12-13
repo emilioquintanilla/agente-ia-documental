@@ -617,6 +617,75 @@
   color: var(--danger);
 }
 
+.document-card-badges-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lifecycle-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--foreground-muted);
+}
+
+.lifecycle-badge.lifecycle-active {
+  color: #15803d;
+  border-color: color-mix(in srgb, #22c55e 42%, var(--border));
+  background: color-mix(in srgb, #22c55e 12%, var(--surface-subtle));
+}
+
+[data-theme="dark"] .lifecycle-badge.lifecycle-active {
+  color: #4ade80;
+}
+
+.lifecycle-badge.lifecycle-draft {
+  color: #b45309;
+  border-color: color-mix(in srgb, #f59e0b 45%, var(--border));
+  background: color-mix(in srgb, #f59e0b 12%, var(--surface-subtle));
+}
+
+[data-theme="dark"] .lifecycle-badge.lifecycle-draft {
+  color: #fbbf24;
+}
+
+.lifecycle-badge.lifecycle-superseded {
+  color: var(--foreground-muted);
+  border-color: var(--border);
+  background: var(--surface-subtle);
+}
+
+.documents-lifecycle-filter {
+  display: inline-flex;
+  align-items: center;
+}
+
+.documents-lifecycle-select {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.documents-lifecycle-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 @media (max-width: 760px) {
   .document-search-content,
   .applications-content {
@@ -638,6 +707,12 @@
 
   .document-search-bar {
     flex-basis: 100%;
+  }
+
+  .documents-lifecycle-filter,
+  .documents-lifecycle-select {
+    flex: 1;
+    min-width: 150px;
   }
 
   .workflow-card {

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -32,3 +32,4 @@ class ChatAnswer:
     answer: str
     sources: list[AnswerSource]
     provider_status: str = "ok"
+    lifecycle_warnings: list[dict] = field(default_factory=list)

@@ -136,4 +136,9 @@ def _document_response(document) -> DocumentResponse:
         chunk_count=getattr(document, "chunk_count", 0),
         updated_at=document.updated_at,
         is_favorite=getattr(document, "is_favorite", False),
+        lifecycle_status=getattr(document, "lifecycle_status", "ACTIVE") or "ACTIVE",
+        version_group_id=getattr(document, "version_group_id", None) or str(document.document_id),
+        version_number=int(getattr(document, "version_number", 1) or 1),
+        supersedes_document_id=getattr(document, "supersedes_document_id", None),
+        version_note=getattr(document, "version_note", None),
     )

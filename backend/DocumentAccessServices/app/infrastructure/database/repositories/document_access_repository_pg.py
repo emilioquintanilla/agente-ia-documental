@@ -13,7 +13,7 @@ from app.config.security import (
     user_groups,
     user_id,
 )
-from app.domain.documents import DocumentContent, DocumentDeletion, DocumentFile, DocumentIssue
+from app.domain.documents import DocumentContent, DocumentDeletion, DocumentFile, DocumentIssue, DocumentVersionItem
 from app.shared.constants import MAX_CONTENT_CHARACTERS
 from app.shared.error_messages import format_processing_error
 from app.shared.errors import ConflictError, PayloadTooLarge, ValidationError
@@ -104,7 +104,41 @@ class DocumentAccessRepositoryPg:
             processing_error=format_processing_error(document.processing_error),
             can_manage=self._can_manage_document(document),
             allow_download=self._can_download_document(document),
+            lifecycle_status=document.lifecycle_status or "ACTIVE",
+            version_group_id=document.version_group_id or str(document.document_id),
+            version_number=int(document.version_number or 1),
+            supersedes_document_id=document.supersedes_document_id,
+            version_note=document.version_note,
         )
+
+    def list_versions(self, document_id: str) -> list[DocumentVersionItem] | None:
+        target = self._accessible_documents_query().filter(DocumentModel.document_id == document_id).first()
+        if target is None:
+            return None
+        group_id = target.version_group_id or str(target.document_id)
+        rows = (
+            self._accessible_documents_query()
+            .filter(DocumentModel.version_group_id == group_id)
+            .order_by(DocumentModel.version_number.desc(), DocumentModel.created_at.desc(), DocumentModel.document_id.desc())
+            .all()
+        )
+        return [
+            DocumentVersionItem(
+                document_id=str(row.document_id),
+                filename=row.filename,
+                mime_type=row.mime_type,
+                status=row.status,
+                lifecycle_status=row.lifecycle_status or "ACTIVE",
+                version_group_id=row.version_group_id or str(row.document_id),
+                version_number=int(row.version_number or 1),
+                supersedes_document_id=row.supersedes_document_id,
+                version_note=row.version_note,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+                is_current=str(row.document_id) == str(target.document_id),
+            )
+            for row in rows
+        ]
 
     def list_issues(self, limit: int = 50, offset: int = 0) -> list[DocumentIssue]:
         rows = (

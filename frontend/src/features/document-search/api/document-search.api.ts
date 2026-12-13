@@ -11,6 +11,11 @@ interface DocumentDto {
   updated_at?: string;
   processed_at?: string;
   snippet?: string;
+  lifecycle_status?: string;
+  version_group_id?: string | null;
+  version_number?: number;
+  supersedes_document_id?: string | null;
+  version_note?: string | null;
 }
 interface SearchResponseDto {
   items?: DocumentDto[];
@@ -34,6 +39,11 @@ function normalizeDocument(document: DocumentDto = {}) {
     updatedAt: document.updated_at || "",
     processedAt: document.processed_at || null,
     snippet: document.snippet || "",
+    lifecycleStatus: document.lifecycle_status || "ACTIVE",
+    versionGroupId: document.version_group_id || document.document_id || "",
+    versionNumber: Number(document.version_number || 1),
+    supersedesDocumentId: document.supersedes_document_id || null,
+    versionNote: document.version_note || null,
   };
 }
 
@@ -65,6 +75,9 @@ export function searchDocuments(
   const params = new URLSearchParams();
   if (filters.query) params.set("q", filters.query);
   if (filters.status) params.set("status", filters.status);
+  if (filters.lifecycleStatus && filters.lifecycleStatus !== "ALL") {
+    params.set("lifecycle_status", filters.lifecycleStatus);
+  }
   if (filters.mimeType) params.set("mime_type", filters.mimeType);
   if (filters.source) params.set("source", filters.source);
   params.set("limit", String(filters.limit || 20));

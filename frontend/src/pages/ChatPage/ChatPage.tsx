@@ -1,7 +1,19 @@
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import type { Message } from "@/entities/conversation/model/types.ts";
+import {
+  formatLifecycleLabel,
+  formatVersionBadge,
+  isNonActiveLifecycle,
+  lifecycleBadgeClass,
+} from "@/entities/document/lib/lifecycle.ts";
 import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
-import { FileDown, Layers, MessageSquare, X } from "lucide-react";
+import {
+  AlertTriangle,
+  FileDown,
+  Layers,
+  MessageSquare,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
@@ -253,12 +265,20 @@ export function ChatPage({ onNavigate }: PageProps) {
                   {activeConversation.selectedDocuments.map((doc) => (
                     <span
                       key={doc.documentId}
-                      className="selected-documents-chip"
+                      className={`selected-documents-chip ${isNonActiveLifecycle(doc.lifecycleStatus) ? "is-non-active" : ""}`.trim()}
                       role="listitem"
-                      title={doc.filename}
+                      title={`${doc.filename} (${formatVersionBadge(doc.versionNumber, doc.lifecycleStatus)})`}
                     >
                       <span className="selected-documents-chip-name">
                         {doc.filename}
+                      </span>
+                      <span
+                        className={`selected-documents-chip-version ${lifecycleBadgeClass(doc.lifecycleStatus)}`}
+                      >
+                        {formatVersionBadge(
+                          doc.versionNumber,
+                          doc.lifecycleStatus,
+                        )}
                       </span>
                       <button
                         type="button"
@@ -287,10 +307,29 @@ export function ChatPage({ onNavigate }: PageProps) {
             ) : (
               <span className="chat-scope-pill chat-scope-pill--all">
                 <Layers size={13} aria-hidden="true" />
-                <span>Buscando en: Todos los documentos</span>
+                <span>Buscando en: Todos los documentos vigentes</span>
               </span>
             )}
           </div>
+          {activeConversation?.selectedDocuments?.some((doc) =>
+            isNonActiveLifecycle(doc.lifecycleStatus),
+          ) ? (
+            <div className="chat-lifecycle-warning" role="status">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>
+                Estás consultando documentos no vigentes (
+                {activeConversation.selectedDocuments
+                  .filter((doc) => isNonActiveLifecycle(doc.lifecycleStatus))
+                  .map(
+                    (doc) =>
+                      `${doc.filename} · ${formatLifecycleLabel(doc.lifecycleStatus)}`,
+                  )
+                  .join(", ")}
+                ) para revisión o auditoría. En modo «Todos los documentos» el
+                chat consulta únicamente versiones vigentes.
+              </span>
+            </div>
+          ) : null}
         </header>
 
         <ChatMessages

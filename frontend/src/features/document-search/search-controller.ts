@@ -48,7 +48,7 @@ export function createSearchController(apiClient: MaybeClient) {
     runSearch,
     start: () => {
       active = true;
-      return runSearch({ status: "PROCESSED" });
+      return runSearch({ status: "PROCESSED", lifecycleStatus: "ACTIVE" });
     },
     dispose: () => {
       active = false;

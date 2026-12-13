@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from app.domain.documents import DocumentContent, DocumentFile, DocumentIssue
+from app.domain.documents import DocumentContent, DocumentFile, DocumentIssue, DocumentVersionItem
 from app.interfaces.api.v1.dependencies import get_document_access_repository, get_document_content
 from app.interfaces.api.v1.routes.document_access_routes import _file_response, router
 from app.shared.error_messages import format_processing_error
@@ -156,3 +156,58 @@ def test_format_processing_error_humanizes_known_errors():
     assert "OCR" in (format_processing_error("Document contains no extractable text.") or "")
     assert "tiempo máximo" in (format_processing_error("MinerU conversion timed out after 180s.") or "")
     assert "dañado" in (format_processing_error("Invalid DOCX archive.") or "")
+
+
+def test_versions_route_returns_ordered_timeline_and_404_when_inaccessible():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1/documents")
+    now = datetime.now(UTC)
+
+    repo = Mock()
+    repo.list_versions.side_effect = lambda doc_id: (
+        [
+            DocumentVersionItem(
+                document_id="doc-v2",
+                filename="Politica_v2.md",
+                mime_type="text/markdown",
+                status="PROCESSED",
+                lifecycle_status="ACTIVE",
+                version_group_id="doc-v1",
+                version_number=2,
+                supersedes_document_id="doc-v1",
+                version_note="Revision anual",
+                created_at=now,
+                updated_at=now,
+                is_current=True,
+            ),
+            DocumentVersionItem(
+                document_id="doc-v1",
+                filename="Politica_v1.md",
+                mime_type="text/markdown",
+                status="PROCESSED",
+                lifecycle_status="SUPERSEDED",
+                version_group_id="doc-v1",
+                version_number=1,
+                supersedes_document_id=None,
+                version_note=None,
+                created_at=now,
+                updated_at=now,
+                is_current=False,
+            ),
+        ]
+        if doc_id == "doc-v2"
+        else None
+    )
+    app.dependency_overrides[get_document_access_repository] = lambda: repo
+
+    client = TestClient(app)
+    res = client.get("/api/v1/documents/doc-v2/versions")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["version_group_id"] == "doc-v1"
+    assert [item["version_number"] for item in body["items"]] == [2, 1]
+    assert body["items"][0]["lifecycle_status"] == "ACTIVE"
+    assert body["items"][1]["lifecycle_status"] == "SUPERSEDED"
+
+    missing = client.get("/api/v1/documents/doc-forbidden/versions")
+    assert missing.status_code == 404

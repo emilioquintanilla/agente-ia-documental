@@ -11,11 +11,11 @@ class UploadBodyLimitMiddleware:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] != "http"
-            or scope["method"] != "POST"
-            or scope["path"].rstrip("/") != "/api/v1/documents/upload"
-        ):
+        normalized_path = scope["path"].rstrip("/")
+        is_upload_path = normalized_path == "/api/v1/documents/upload" or (
+            normalized_path.startswith("/api/v1/documents/") and normalized_path.endswith("/versions")
+        )
+        if scope["type"] != "http" or scope["method"] != "POST" or not is_upload_path:
             await self._app(scope, receive, send)
             return
 

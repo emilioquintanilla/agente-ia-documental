@@ -35,6 +35,7 @@ DocumentId = Annotated[str, Path(min_length=1, max_length=128, pattern=NO_NULL_B
 def search_documents(
     q: SearchTerm = None,
     status: str | None = Query(default=None, max_length=32, pattern=NO_NULL_BYTES),
+    lifecycle_status: str | None = Query(default=None, max_length=32, pattern=NO_NULL_BYTES),
     mime_type: str | None = Query(default=None, max_length=128, pattern=NO_NULL_BYTES),
     source: str | None = Query(default=None, max_length=64, pattern=NO_NULL_BYTES),
     limit: PageLimit = 20,
@@ -45,6 +46,7 @@ def search_documents(
     result = use_case.execute(
         query=q,
         status=status,
+        lifecycle_status=lifecycle_status,
         mime_type=mime_type,
         source=source,
         limit=limit,
@@ -107,6 +109,11 @@ def _document_response(document: DocumentSummary) -> DocumentSummaryResponse:
         updated_at=document.updated_at,
         processed_at=document.processed_at,
         snippet=document.snippet,
+        lifecycle_status=document.lifecycle_status,
+        version_group_id=document.version_group_id or document.document_id,
+        version_number=document.version_number,
+        supersedes_document_id=document.supersedes_document_id,
+        version_note=document.version_note,
     )
 
 

@@ -27,7 +27,19 @@ class ChatSourceResponse(BaseModel):
     rrf_score: float | None = None
 
 
+class ChatLifecycleWarningResponse(BaseModel):
+    document_id: str
+    filename: str | None = None
+    lifecycle_status: str
+    version_number: int = 1
+    active_document_id: str | None = None
+    active_filename: str | None = None
+    active_version_number: int | None = None
+    message: str
+
+
 class ChatAskResponse(BaseModel):
     answer: str
     sources: list[ChatSourceResponse]
     provider_status: str = "ok"
+    lifecycle_warnings: list[ChatLifecycleWarningResponse] = Field(default_factory=list)

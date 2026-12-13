@@ -8,6 +8,11 @@ interface DocumentDto {
   chunk_count?: number;
   updated_at?: string;
   is_favorite?: boolean;
+  lifecycle_status?: string;
+  version_group_id?: string | null;
+  version_number?: number;
+  supersedes_document_id?: string | null;
+  version_note?: string | null;
 }
 interface FolderDto {
   folder_id?: string;
@@ -26,7 +31,20 @@ interface PageDto<T> {
   has_more: boolean;
 }
 function normalizeDocument(document: DocumentDto = {}) {
-  return {
+  const base: {
+    documentId: string;
+    filename: string;
+    mimeType: string;
+    status: string;
+    chunkCount: number;
+    updatedAt: string;
+    isFavorite: boolean;
+    lifecycleStatus?: string;
+    versionGroupId?: string;
+    versionNumber?: number;
+    supersedesDocumentId?: string | null;
+    versionNote?: string | null;
+  } = {
     documentId: document.document_id || "",
     filename: document.filename || "documento",
     mimeType: document.mime_type || "",
@@ -35,6 +53,23 @@ function normalizeDocument(document: DocumentDto = {}) {
     updatedAt: document.updated_at || "",
     isFavorite: document.is_favorite === true,
   };
+  if (document.lifecycle_status !== undefined) {
+    base.lifecycleStatus = document.lifecycle_status || "ACTIVE";
+  }
+  if (document.version_group_id !== undefined) {
+    base.versionGroupId =
+      document.version_group_id || document.document_id || "";
+  }
+  if (document.version_number !== undefined) {
+    base.versionNumber = Number(document.version_number || 1);
+  }
+  if (document.supersedes_document_id !== undefined) {
+    base.supersedesDocumentId = document.supersedes_document_id || null;
+  }
+  if (document.version_note !== undefined) {
+    base.versionNote = document.version_note || null;
+  }
+  return base;
 }
 
 function normalizeFolder(folder: FolderDto = {}) {

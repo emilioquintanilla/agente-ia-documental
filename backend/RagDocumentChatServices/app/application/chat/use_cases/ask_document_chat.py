@@ -1622,6 +1622,42 @@ class AskDocumentChat:
                         pass
         return stream_fn(question, results, history=history, mode=mode)
 
+    def _get_lifecycle_warnings(self, document_ids: list[str] | None) -> list[dict]:
+        if not document_ids:
+            return []
+        fetcher = getattr(self._search_similar_chunks, "get_lifecycle_warnings", None)
+        if not callable(fetcher):
+            return []
+        try:
+            warnings = fetcher(document_ids)
+        except Exception:
+            return []
+        return [item for item in (warnings or []) if isinstance(item, dict)]
+
+    @staticmethod
+    def _format_lifecycle_notice(lifecycle_warnings: list[dict]) -> str:
+        if not lifecycle_warnings:
+            return ""
+        lines: list[str] = []
+        for warning in lifecycle_warnings:
+            status_code = str(warning.get("lifecycle_status") or "").upper()
+            status_label = "Borrador" if status_code == "DRAFT" else "Obsoleta"
+            filename = str(warning.get("filename") or warning.get("document_id") or "documento")
+            version_number = int(warning.get("version_number") or 1)
+            active_version = warning.get("active_version_number")
+            active_filename = warning.get("active_filename")
+            if active_version and active_filename:
+                lines.append(
+                    f"> **Aviso de vigencia:** Estás consultando una versión **{status_label}** "
+                    f"(`{filename}`, v{version_number}). La versión vigente actual es **v{active_version}** (`{active_filename}`)."
+                )
+            else:
+                lines.append(
+                    f"> **Aviso de vigencia:** Estás consultando una versión **{status_label}** "
+                    f"(`{filename}`, v{version_number}) seleccionada manualmente."
+                )
+        return "\n".join(lines) + "\n\n"
+
     def execute(
         self,
         question: str,
@@ -1632,16 +1668,24 @@ class AskDocumentChat:
         if session_id and self._chat_history_repository:
             history = self._chat_history_repository.get_user_history(session_id, limit=MAX_HISTORY_MESSAGES)
 
+        lifecycle_warnings = self._get_lifecycle_warnings(document_ids)
+        notice_prefix = self._format_lifecycle_notice(lifecycle_warnings)
+
         try:
             results, mode, catalog_documents, document_profiles = self._prepare_context_and_mode(
                 question,
                 document_ids=document_ids,
             )
             if not results and not catalog_documents and not document_profiles:
-                answer = INSUFFICIENT_EVIDENCE_ANSWER
+                answer = f"{notice_prefix}{INSUFFICIENT_EVIDENCE_ANSWER}" if notice_prefix else INSUFFICIENT_EVIDENCE_ANSWER
                 if session_id and self._chat_history_repository:
                     self._chat_history_repository.save_turn(session_id, question, answer, [])
-                return ChatAnswer(answer=answer, sources=[], provider_status="insufficient_evidence")
+                return ChatAnswer(
+                    answer=answer,
+                    sources=[],
+                    provider_status="insufficient_evidence",
+                    lifecycle_warnings=lifecycle_warnings,
+                )
 
             answer = self._invoke_llm(
                 question,
@@ -1656,14 +1700,17 @@ class AskDocumentChat:
                 answer=ASSISTANT_ERROR_ANSWER,
                 sources=[],
                 provider_status=exc.provider_status,
+                lifecycle_warnings=lifecycle_warnings,
             )
 
+        if notice_prefix:
+            answer = f"{notice_prefix}{answer}"
         sources = [self._extract_source(result) for result in results]
 
         if session_id and self._chat_history_repository:
             self._chat_history_repository.save_turn(session_id, question, answer, sources)
 
-        return ChatAnswer(answer=answer, sources=sources)
+        return ChatAnswer(answer=answer, sources=sources, lifecycle_warnings=lifecycle_warnings)
 
     def execute_stream(
         self,
@@ -1671,10 +1718,13 @@ class AskDocumentChat:
         session_id: str | None = None,
         document_ids: list[str] | None = None,
     ) -> Iterator[tuple[str, object]]:
-        """Yields real-time SSE tuples: ('meta', {'provider_status', 'sources'}), ('delta', text), ('done', full_text)."""
+        """Yields real-time SSE tuples: ('meta', {'provider_status', 'sources', 'lifecycle_warnings'}), ('delta', text), ('done', full_text)."""
         history = []
         if session_id and self._chat_history_repository:
             history = self._chat_history_repository.get_user_history(session_id, limit=MAX_HISTORY_MESSAGES)
+
+        lifecycle_warnings = self._get_lifecycle_warnings(document_ids)
+        notice_prefix = self._format_lifecycle_notice(lifecycle_warnings)
 
         try:
             results, mode, catalog_documents, document_profiles = self._prepare_context_and_mode(
@@ -1682,23 +1732,39 @@ class AskDocumentChat:
                 document_ids=document_ids,
             )
         except ExternalServiceError as exc:
-            yield ("meta", {"provider_status": exc.provider_status, "sources": []})
+            meta_err: dict[str, object] = {"provider_status": exc.provider_status, "sources": []}
+            if lifecycle_warnings:
+                meta_err["lifecycle_warnings"] = lifecycle_warnings
+            yield ("meta", meta_err)
             yield ("delta", ASSISTANT_ERROR_ANSWER)
             yield ("done", ASSISTANT_ERROR_ANSWER)
             return
 
         if not results and not catalog_documents and not document_profiles:
-            yield ("meta", {"provider_status": "insufficient_evidence", "sources": []})
-            yield ("delta", INSUFFICIENT_EVIDENCE_ANSWER)
+            full_insufficient = (
+                f"{notice_prefix}{INSUFFICIENT_EVIDENCE_ANSWER}" if notice_prefix else INSUFFICIENT_EVIDENCE_ANSWER
+            )
+            meta_insuff: dict[str, object] = {"provider_status": "insufficient_evidence", "sources": []}
+            if lifecycle_warnings:
+                meta_insuff["lifecycle_warnings"] = lifecycle_warnings
+            yield ("meta", meta_insuff)
+            yield ("delta", full_insufficient)
             if session_id and self._chat_history_repository:
-                self._chat_history_repository.save_turn(session_id, question, INSUFFICIENT_EVIDENCE_ANSWER, [])
-            yield ("done", INSUFFICIENT_EVIDENCE_ANSWER)
+                self._chat_history_repository.save_turn(session_id, question, full_insufficient, [])
+            yield ("done", full_insufficient)
             return
 
         sources = [self._extract_source(result) for result in results]
-        yield ("meta", {"provider_status": "ok", "sources": sources})
+        meta_ok: dict[str, object] = {"provider_status": "ok", "sources": sources}
+        if lifecycle_warnings:
+            meta_ok["lifecycle_warnings"] = lifecycle_warnings
+        yield ("meta", meta_ok)
 
         chunks_emitted: list[str] = []
+        if notice_prefix:
+            chunks_emitted.append(notice_prefix)
+            yield ("delta", notice_prefix)
+
         stream_fn = getattr(self._llm_provider, "stream_answer_with_context", None)
         try:
             if callable(stream_fn):
@@ -1726,7 +1792,7 @@ class AskDocumentChat:
                 chunks_emitted.append(full)
                 yield ("delta", full)
         except ExternalServiceError:
-            if not chunks_emitted:
+            if not chunks_emitted or (notice_prefix and chunks_emitted == [notice_prefix]):
                 chunks_emitted.append(ASSISTANT_ERROR_ANSWER)
                 yield ("delta", ASSISTANT_ERROR_ANSWER)
 

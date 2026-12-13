@@ -114,6 +114,11 @@ class DocumentResponse(BaseModel):
     chunk_count: int = 0
     updated_at: datetime | None
     is_favorite: bool = False
+    lifecycle_status: str = "ACTIVE"
+    version_group_id: str | None = None
+    version_number: int = 1
+    supersedes_document_id: str | None = None
+    version_note: str | None = None
 
 
 class DocumentMoveRequest(BaseModel):

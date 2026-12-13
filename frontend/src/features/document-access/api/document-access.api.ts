@@ -3,6 +3,7 @@ import type {
   DocumentIssueItem,
   DocumentItem,
   DocumentProfile,
+  DocumentVersionItem,
 } from "@/entities/document/model/types.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { requireClient } from "@/shared/api/types.ts";
@@ -48,6 +49,11 @@ interface DocumentContentDto {
   chunk_count?: number;
   mime_type?: string;
   status?: string;
+  lifecycle_status?: string;
+  version_group_id?: string | null;
+  version_number?: number;
+  supersedes_document_id?: string | null;
+  version_note?: string | null;
   markdown_is_fallback?: boolean;
   markdown_edited_manually?: boolean;
   markdown_updated_at?: string | null;
@@ -55,6 +61,25 @@ interface DocumentContentDto {
   processing_error?: string | null;
   can_manage?: boolean;
   allow_download?: boolean;
+}
+interface DocumentVersionDto {
+  document_id?: string;
+  filename?: string;
+  mime_type?: string;
+  status?: string;
+  lifecycle_status?: string;
+  version_group_id?: string | null;
+  version_number?: number;
+  supersedes_document_id?: string | null;
+  version_note?: string | null;
+  processed_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  is_current?: boolean;
+}
+interface DocumentVersionListDto {
+  version_group_id?: string;
+  items?: DocumentVersionDto[];
 }
 interface DocumentIssueDto {
   document_id?: string;
@@ -172,6 +197,23 @@ export function getDocumentContent(
       method: "GET",
     },
   ).then(normalizeDocumentContent);
+}
+
+export function listDocumentVersions(
+  apiClient: MaybeClient,
+  documentId: string,
+): Promise<{ versionGroupId: string; items: DocumentVersionItem[] }> {
+  return requireClient(apiClient)<DocumentVersionListDto>(
+    `/api/v1/documents/${documentId}/versions`,
+    {
+      method: "GET",
+    },
+  ).then((payload = {}) => ({
+    versionGroupId: payload.version_group_id || documentId,
+    items: Array.isArray(payload.items)
+      ? payload.items.map(normalizeDocumentVersion)
+      : [],
+  }));
 }
 
 export function listDocumentIssues(apiClient: MaybeClient, offset: number = 0) {
@@ -404,6 +446,11 @@ function normalizeDocumentContent(
     chunkCount: Number(payload.chunk_count || 0),
     mimeType: payload.mime_type || "text/plain",
     status: payload.status || "PROCESSED",
+    lifecycleStatus: payload.lifecycle_status || "ACTIVE",
+    versionGroupId: payload.version_group_id || payload.document_id || "",
+    versionNumber: Number(payload.version_number || 1),
+    supersedesDocumentId: payload.supersedes_document_id || null,
+    versionNote: payload.version_note || null,
     markdownIsFallback: Boolean(payload.markdown_is_fallback),
     markdownEditedManually: Boolean(payload.markdown_edited_manually),
     markdownUpdatedAt: payload.markdown_updated_at || null,
@@ -411,6 +458,26 @@ function normalizeDocumentContent(
     processingError: payload.processing_error || null,
     canManage: Boolean(payload.can_manage),
     allowDownload: payload.allow_download !== false,
+  };
+}
+
+function normalizeDocumentVersion(
+  version: DocumentVersionDto = {},
+): DocumentVersionItem {
+  return {
+    documentId: version.document_id || "",
+    filename: version.filename || "documento",
+    mimeType: version.mime_type || "application/octet-stream",
+    status: version.status || "PROCESSED",
+    lifecycleStatus: version.lifecycle_status || "ACTIVE",
+    versionGroupId: version.version_group_id || version.document_id || "",
+    versionNumber: Number(version.version_number || 1),
+    supersedesDocumentId: version.supersedes_document_id || null,
+    versionNote: version.version_note || null,
+    processedAt: version.processed_at || null,
+    createdAt: version.created_at || "",
+    updatedAt: version.updated_at || "",
+    isCurrent: Boolean(version.is_current),
   };
 }
 

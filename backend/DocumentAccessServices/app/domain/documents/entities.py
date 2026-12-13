@@ -33,6 +33,27 @@ class DocumentContent:
     processing_error: str | None = None
     can_manage: bool = False
     allow_download: bool = True
+    lifecycle_status: str = "ACTIVE"
+    version_group_id: str | None = None
+    version_number: int = 1
+    supersedes_document_id: str | None = None
+    version_note: str | None = None
+
+
+@dataclass(frozen=True)
+class DocumentVersionItem:
+    document_id: str
+    filename: str
+    mime_type: str
+    status: str
+    lifecycle_status: str
+    version_group_id: str
+    version_number: int
+    supersedes_document_id: str | None
+    version_note: str | None
+    created_at: datetime
+    updated_at: datetime
+    is_current: bool = False
 
 
 @dataclass(frozen=True)

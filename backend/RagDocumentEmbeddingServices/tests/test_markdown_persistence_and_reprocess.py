@@ -236,6 +236,7 @@ def test_routes_enforce_can_manage_document_for_markdown_and_reprocess(monkeypat
         except ModuleNotFoundError:
             deps_stub = ModuleType("app.interfaces.api.v1.dependencies")
             deps_stub.get_document_reader = lambda: None  # type: ignore[attr-defined]
+            deps_stub.get_document_writer = lambda: None  # type: ignore[attr-defined]
             deps_stub.get_ingest_existing_document = lambda: None  # type: ignore[attr-defined]
             deps_stub.get_upload_document = lambda: None  # type: ignore[attr-defined]
             monkeypatch.setitem(sys.modules, "app.interfaces.api.v1.dependencies", deps_stub)

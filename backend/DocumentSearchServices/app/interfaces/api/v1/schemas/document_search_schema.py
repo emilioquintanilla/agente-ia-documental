@@ -18,6 +18,11 @@ class DocumentSummaryResponse(BaseModel):
     updated_at: datetime
     processed_at: datetime | None = None
     snippet: str | None = None
+    lifecycle_status: str = "ACTIVE"
+    version_group_id: str | None = None
+    version_number: int = 1
+    supersedes_document_id: str | None = None
+    version_note: str | None = None
 
 
 class DocumentSearchResponse(BaseModel):
