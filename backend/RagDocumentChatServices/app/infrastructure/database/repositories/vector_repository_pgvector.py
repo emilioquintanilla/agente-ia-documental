@@ -4,7 +4,7 @@ from sqlalchemy import bindparam, case, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from app.config.security import is_superadmin_user, tenant_ids_for_role, tenant_memberships, user_groups, user_id
-from app.domain.embeddings import SearchResult
+from app.domain.embeddings import DocumentProfileRecord, SearchResult
 from app.infrastructure.database.models import DocumentAssignmentModel, DocumentEmbeddingModel, DocumentModel
 from app.infrastructure.database.types import Vector
 
@@ -401,6 +401,38 @@ class VectorRepositoryPgVector:
             )
             for row in rows
         ]
+
+    def get_document_profiles(
+        self,
+        document_ids: list[str] | None = None,
+        limit: int = 24,
+    ) -> list[DocumentProfileRecord]:
+        """Reads saved document_profile JSONB entries in one SQL query strictly under _apply_access_filter."""
+        unique_ids = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        statement = self._session.query(
+            DocumentModel.document_id,
+            DocumentModel.metadata_["original_filename"].astext.label("original_filename"),
+            DocumentModel.document_profile,
+        )
+        statement = self._apply_access_filter(statement)
+        statement = statement.filter(DocumentModel.document_profile.is_not(None))
+        if unique_ids:
+            statement = statement.filter(DocumentModel.document_id.in_(unique_ids))
+        rows = statement.order_by(DocumentModel.document_id.asc()).limit(max(1, limit)).all()
+
+        records: list[DocumentProfileRecord] = []
+        for row in rows:
+            if not isinstance(row.document_profile, dict) or not row.document_profile:
+                continue
+            resolved_name = row.original_filename or row.document_profile.get("official_title") or None
+            records.append(
+                DocumentProfileRecord(
+                    document_id=str(row.document_id),
+                    filename=str(resolved_name) if resolved_name else None,
+                    profile=row.document_profile,
+                )
+            )
+        return records
 
     def _apply_access_filter(self, statement):
         if is_superadmin_user(self._current_user):

@@ -889,3 +889,119 @@ def test_multitopic_single_doc_query_batches_embeddings_and_recovers_all_request
     assert 50 in returned_indices
     assert len(answer.sources) <= MAX_EXPANDED_CONTEXT_CHUNKS
     assert sum(len(s.content) for s in answer.sources) <= MAX_EXPANDED_CONTEXT_CHARS
+
+
+def test_comparative_and_selection_across_four_plus_docs_uses_profiles_rescues_displaced_doc_and_respects_chips():
+    from app.domain.embeddings import DocumentProfileRecord
+
+    class _ProfileCapturingLLM:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        def answer_with_context(
+            self,
+            question,
+            context,
+            history=None,
+            mode="qa",
+            catalog_documents=None,
+            document_profiles=None,
+        ) -> str:
+            self.calls.append(
+                {
+                    "mode": mode,
+                    "context": list(context),
+                    "catalog_documents": list(catalog_documents or []),
+                    "document_profiles": list(document_profiles or []),
+                }
+            )
+            return "Evaluación completada [Fuente 1]."
+
+    class _ProfileRepo(_FakeVectorRepo):
+        def __init__(self, search_hits, all_chunks, authorized_docs, profiles):
+            super().__init__(search_hits, all_chunks)
+            self._authorized_docs = authorized_docs
+            self._profiles = profiles
+
+        def list_authorized_documents(self, limit=50):
+            return self._authorized_docs[:limit]
+
+        def get_document_profiles(self, document_ids=None, limit=50):
+            if document_ids:
+                allowed = set(document_ids)
+                return [p for p in self._profiles if p.document_id in allowed][:limit]
+            return self._profiles[:limit]
+
+        def get_structured_chunks(self, document_ids, limit_per_document=6, query_text=None):
+            allowed = set(document_ids)
+            return [c for c in self._all_chunks if c.document_id in allowed and ":" in c.content][: limit_per_document * len(allowed)]
+
+    authorized_docs = [
+        ("doc-a", "Documento_A.md"),
+        ("doc-b", "Manual_B.md"),
+        ("doc-c", "Procedimiento_C.md"),
+        ("doc-d", "Especificacion_D.md"),
+        ("doc-e", "Protocolo_E.md"),
+    ]
+    # Note: doc-d has NO hit in search_hits (its key facts at chunk 42 were displaced by long lists),
+    # yet its saved document_profile matches the selection criteria and its chunk 42 is verifiable via get_structured_chunks!
+    search_hits = [
+        _chunk("doc-a", 1, "Plazo: 45 días. Soporte: 8x5. Garantía: 12 meses.", 0.85, "Condiciones", "Documento_A.md"),
+        _chunk("doc-b", 2, "Plazo: 20 días. Soporte: 24/7. Garantía: 12 meses.", 0.82, "Condiciones", "Manual_B.md"),
+        _chunk("doc-c", 3, "Plazo: 25 días. Soporte: 8x5. Garantía: 6 meses.", 0.78, "Condiciones", "Procedimiento_C.md"),
+        _chunk("doc-e", 4, "Plazo: 35 días. Soporte: 24/7. Garantía: 18 meses.", 0.74, "Condiciones", "Protocolo_E.md"),
+    ]
+    doc_d_deep_chunk = _chunk(
+        "doc-d",
+        42,
+        "Especificaciones técnicas:\nPlazo: 15 días\nSoporte: 24/7\nGarantía: 24 meses",
+        0.0,
+        "Datos Generales",
+        "Especificacion_D.md",
+    )
+    all_chunks = [*search_hits, doc_d_deep_chunk]
+    profiles = [
+        DocumentProfileRecord("doc-a", "Documento_A.md", {"schema_version": 1, "official_title": "Documento A", "document_type": "manual", "executive_summary": "Manual estándar.", "key_attributes": {"Plazo": "45 días", "Soporte": "8x5", "Garantía": "12 meses"}, "main_sections": ["1. Condiciones"]}),
+        DocumentProfileRecord("doc-b", "Manual_B.md", {"schema_version": 1, "official_title": "Manual B", "document_type": "manual", "executive_summary": "Manual rápido.", "key_attributes": {"Plazo": "20 días", "Soporte": "24/7", "Garantía": "12 meses"}, "main_sections": ["1. Condiciones"]}),
+        DocumentProfileRecord("doc-c", "Procedimiento_C.md", {"schema_version": 1, "official_title": "Procedimiento C", "document_type": "procedimiento", "executive_summary": "Procedimiento base.", "key_attributes": {"Plazo": "25 días", "Soporte": "8x5", "Garantía": "6 meses"}, "main_sections": ["1. Condiciones"]}),
+        DocumentProfileRecord("doc-d", "Especificacion_D.md", {"schema_version": 1, "official_title": "Especificación D", "document_type": "ficha informativa", "executive_summary": "Especificación de alta disponibilidad.", "key_attributes": {"Plazo": "15 días", "Soporte": "24/7", "Garantía": "24 meses"}, "main_sections": ["Datos Generales"]}),
+        # doc-e intentionally has NO saved profile (simulates backward compatibility with NULL document_profile).
+    ]
+
+    repo = _ProfileRepo(search_hits=search_hits, all_chunks=all_chunks, authorized_docs=authorized_docs, profiles=profiles)
+    search = SearchSimilarChunks(_FakeEmbeddingProvider(), repo, limit=5, min_score=0.35)
+    llm = _ProfileCapturingLLM()
+    chat = AskDocumentChat(search, llm, min_similarity_score=0.35)
+
+    # 1. Global scope ("Todos los documentos"): evaluates all 5 documents, rescues displaced doc-d + verifiable chunk 42,
+    #    and gracefully handles doc-e without a saved profile!
+    global_ans = chat.execute(
+        "Necesito elegir una opción bajo tres requisitos: plazo menor a 30 días, soporte 24/7 y garantía de 12 meses. ¿Cuál cumple?",
+        document_ids=[],
+    )
+    assert global_ans.provider_status == "ok"
+    assert llm.calls[-1]["mode"] == "evaluation"
+    docs_in_sources = {s.document_id for s in global_ans.sources}
+    assert docs_in_sources == {"doc-a", "doc-b", "doc-c", "doc-d", "doc-e"}
+    assert any(s.document_id == "doc-d" and s.chunk_index == 42 for s in global_ans.sources)
+    profile_doc_ids = {p.document_id for p in llm.calls[-1]["document_profiles"]}
+    assert profile_doc_ids == {"doc-a", "doc-b", "doc-c", "doc-d"}
+    assert len(global_ans.sources) <= MAX_COMPARATIVE_CONTEXT_CHUNKS
+    assert sum(len(s.content) for s in global_ans.sources) <= MAX_COMPARATIVE_CONTEXT_CHARS
+
+    # 2. Strict pinned chips (document_ids): MUST exclude doc-c, doc-d, doc-e from both sources and document_profiles!
+    pinned_ans = chat.execute(
+        "Compara estas opciones en una tabla compacta",
+        document_ids=["doc-a", "doc-b"],
+    )
+    assert pinned_ans.provider_status == "ok"
+    assert llm.calls[-1]["mode"] == "comparative"
+    assert {s.document_id for s in pinned_ans.sources} == {"doc-a", "doc-b"}
+    assert {p.document_id for p in llm.calls[-1]["document_profiles"]} == {"doc-a", "doc-b"}
+
+    # 3. Catalog mode with chips also injects ONLY profiles of pinned documents.
+    cat_ans = chat.execute("¿Qué documentos tienes cargados?", document_ids=["doc-d"])
+    assert cat_ans.provider_status == "ok"
+    assert llm.calls[-1]["mode"] == "catalog"
+    assert llm.calls[-1]["catalog_documents"] == ["Especificacion_D.md"]
+    assert [p.document_id for p in llm.calls[-1]["document_profiles"]] == ["doc-d"]

@@ -47,7 +47,8 @@ MAX_EXPANDED_CONTEXT_CHUNKS = 12
 MAX_EXPANDED_CONTEXT_CHARS = 14_400
 MAX_COMPARATIVE_CONTEXT_CHUNKS = 14
 MAX_COMPARATIVE_CONTEXT_CHARS = 15_000
-MAX_COMPARATIVE_DOCS = 4
+MAX_COMPARATIVE_DOCS = 6
+MAX_PROFILE_PROMPT_DOCS = 8
 MAX_MULTITOPIC_SUBQUERIES = 4
 MAX_CATALOG_DOCUMENTS = 50
 CATALOG_OVERVIEW_DOC_LIMIT = 6
@@ -277,6 +278,32 @@ def _title_overlap_score(question: str, filename: str) -> float:
     if not q_tokens or not f_tokens:
         return 0.0
     return len(q_tokens & f_tokens) / max(1, min(len(q_tokens), len(f_tokens)))
+
+
+def _profile_text(profile: dict | None) -> str:
+    if not isinstance(profile, dict) or not profile:
+        return ""
+    parts: list[str] = []
+    for key in ("official_title", "document_type", "executive_summary"):
+        val = profile.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val)
+    attrs = profile.get("key_attributes")
+    if isinstance(attrs, dict):
+        for k, v in attrs.items():
+            parts.append(f"{k} {v}")
+    sections = profile.get("main_sections")
+    if isinstance(sections, list):
+        parts.extend(str(s) for s in sections if s)
+    return " ".join(parts)
+
+
+def _profile_overlap_score(question: str, profile: dict | None) -> float:
+    q_tokens = _query_content_tokens(question)
+    p_tokens = _token_set(_profile_text(profile))
+    if not q_tokens or not p_tokens:
+        return 0.0
+    return len(q_tokens & p_tokens) / max(1, len(q_tokens))
 
 
 def _section_parts(section: str | None) -> list[str]:
@@ -681,14 +708,38 @@ class AskDocumentChat:
                 balanced.append(item)
         return balanced
 
+    def _fetch_authorized_profiles(
+        self,
+        document_ids: list[str] | None = None,
+        limit: int = MAX_CATALOG_DOCUMENTS,
+    ) -> dict[str, object]:
+        fetcher = getattr(self._search_similar_chunks, "get_document_profiles", None)
+        if not callable(fetcher):
+            return {}
+        unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        records = fetcher(document_ids=unique_selected or None, limit=limit) or []
+        by_doc: dict[str, object] = {}
+        allowed = set(unique_selected) if unique_selected else None
+        for rec in records:
+            doc_id = getattr(rec, "document_id", None)
+            profile = getattr(rec, "profile", None)
+            if not doc_id or not isinstance(profile, dict) or not profile:
+                continue
+            if allowed is not None and doc_id not in allowed:
+                continue
+            by_doc[str(doc_id)] = rec
+        return by_doc
+
     def _select_comparative_target_docs(
         self,
         question: str,
         document_ids: list[str] | None,
         relevant_initial: list,
+        profiles_by_doc: dict[str, object] | None = None,
     ) -> list[str]:
-        """Selects 2..4 relevant target documents for comparative/evaluation queries (scalable for >4 docs)."""
+        """Selects 2..6 relevant target documents for comparative/evaluation queries (scalable for >6 docs)."""
         unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        profiles = profiles_by_doc or {}
 
         best_score_by_doc: dict[str, float] = {}
         filename_by_doc: dict[str, str] = {}
@@ -700,27 +751,43 @@ class AskDocumentChat:
                 filename_by_doc[item.document_id] = item.filename
 
         if len(unique_selected) >= 2:
-            # Explicit chips: keep only selected docs that actually passed MIN_SIMILARITY_SCORE.
-            relevant_selected = [doc_id for doc_id in unique_selected if doc_id in best_score_by_doc]
-            relevant_selected.sort(key=lambda doc_id: best_score_by_doc[doc_id], reverse=True)
+            # Explicit chips: strictly stay within selected docs; allow docs with relevant hits or saved profiles.
+            relevant_selected = [
+                doc_id for doc_id in unique_selected if doc_id in best_score_by_doc or doc_id in profiles
+            ]
+            relevant_selected.sort(
+                key=lambda doc_id: (
+                    best_score_by_doc.get(doc_id, 0.0)
+                    + (0.45 * _profile_overlap_score(question, getattr(profiles.get(doc_id), "profile", None)))
+                ),
+                reverse=True,
+            )
             return relevant_selected[:MAX_COMPARATIVE_DOCS]
 
         lister = getattr(self._search_similar_chunks, "list_authorized_documents", None)
-        authorized = lister(limit=24) if callable(lister) else []
+        authorized = lister(limit=MAX_CATALOG_DOCUMENTS) if callable(lister) else []
         if not authorized:
-            ordered = sorted(best_score_by_doc, key=lambda doc_id: best_score_by_doc[doc_id], reverse=True)
-            return ordered[:MAX_COMPARATIVE_DOCS]
+            candidate_ids = list(dict.fromkeys([*best_score_by_doc.keys(), *profiles.keys()]))
+            candidate_ids.sort(
+                key=lambda doc_id: (
+                    best_score_by_doc.get(doc_id, 0.0)
+                    + 0.45 * _profile_overlap_score(question, getattr(profiles.get(doc_id), "profile", None))
+                ),
+                reverse=True,
+            )
+            return candidate_ids[:MAX_COMPARATIVE_DOCS]
 
-        # Library with 2..4 documents: include all authorized docs as candidates.
+        # Library with 2..MAX_COMPARATIVE_DOCS documents: include all authorized docs as candidates.
         if len(authorized) <= MAX_COMPARATIVE_DOCS:
             return [doc_id for doc_id, _ in authorized]
 
-        # Library with >4 documents: rank by semantic hit score + filename/title overlap and keep top 2..4.
+        # Library with >MAX_COMPARATIVE_DOCS documents: rank by semantic score + title overlap + profile overlap.
         scored_docs: list[tuple[float, str]] = []
         for doc_id, fname in authorized:
             sem_score = best_score_by_doc.get(doc_id, 0.0)
             title_score = _title_overlap_score(question, fname or filename_by_doc.get(doc_id, ""))
-            combined = sem_score + 0.35 * title_score
+            profile_score = _profile_overlap_score(question, getattr(profiles.get(doc_id), "profile", None))
+            combined = sem_score + 0.35 * title_score + 0.45 * profile_score
             if combined > 0.0:
                 scored_docs.append((combined, doc_id))
 
@@ -732,9 +799,16 @@ class AskDocumentChat:
         question: str,
         document_ids: list[str] | None,
         relevant_initial: list,
-    ) -> list | None:
-        """Builds balanced 3-5 substantive chunks/doc context within conservative Groq budget (<=14 chunks / <=15k chars)."""
-        target_doc_ids = self._select_comparative_target_docs(question, document_ids, relevant_initial)
+    ) -> tuple[list, list] | None:
+        """Builds balanced chunks/doc + bounded saved document profiles within conservative Groq budget."""
+        unique_selected = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        profiles_by_doc = self._fetch_authorized_profiles(document_ids=unique_selected or None, limit=MAX_CATALOG_DOCUMENTS)
+        target_doc_ids = self._select_comparative_target_docs(
+            question,
+            document_ids,
+            relevant_initial,
+            profiles_by_doc=profiles_by_doc,
+        )
         if len(target_doc_ids) < 2:
             return None
 
@@ -765,29 +839,66 @@ class AskDocumentChat:
             if item.document_id in target_doc_ids:
                 grouped.setdefault(item.document_id, []).append(item)
 
-        # Respect anti-hallucination: only keep documents that passed MIN_SIMILARITY_SCORE.
-        active_docs = [doc_id for doc_id in target_doc_ids if grouped.get(doc_id)]
-        if len(active_docs) < 2:
-            return None
-
-        per_doc_quota = max(3, min(5, MAX_COMPARATIVE_CONTEXT_CHUNKS // len(active_docs)))
         doc_context_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
         structured_fetcher = getattr(self._search_similar_chunks, "get_structured_chunks", None)
 
-        # Zero N+1: batch-fetch initial document scans and structured chunks across all active_docs in single calls.
+        # Identify docs eligible for profile-backed rescue (e.g. key specs buried/displaced by long lists):
+        # strictly requires a saved profile matching the query (or explicit pinned chip) and verifiable chunks.
+        selected_set = set(unique_selected)
+        rescue_candidates = [
+            doc_id
+            for doc_id in target_doc_ids
+            if not grouped.get(doc_id)
+            and doc_id in profiles_by_doc
+            and (
+                doc_id in selected_set
+                or _profile_overlap_score(question, getattr(profiles_by_doc[doc_id], "profile", None)) > 0.0
+            )
+        ]
+
+        fetch_doc_ids = list(dict.fromkeys([doc_id for doc_id in target_doc_ids if grouped.get(doc_id)] + rescue_candidates))
+        if len(fetch_doc_ids) < 2:
+            return None
+
+        # Zero N+1: batch-fetch initial document scans and structured chunks across all candidate docs in single calls.
         ctx_by_doc: dict[str, list] = {}
         if callable(doc_context_fetcher):
-            for item in doc_context_fetcher(document_ids=active_docs, limit_per_document=36):
+            for item in doc_context_fetcher(document_ids=fetch_doc_ids, limit_per_document=36):
                 ctx_by_doc.setdefault(item.document_id, []).append(item)
 
         struct_by_doc: dict[str, list] = {}
         if callable(structured_fetcher):
             try:
-                struct_items = structured_fetcher(document_ids=active_docs, limit_per_document=6, query_text=question)
+                struct_items = structured_fetcher(document_ids=fetch_doc_ids, limit_per_document=6, query_text=question)
             except TypeError:
-                struct_items = structured_fetcher(document_ids=active_docs, limit_per_document=6)
+                struct_items = structured_fetcher(document_ids=fetch_doc_ids, limit_per_document=6)
             for item in struct_items:
                 struct_by_doc.setdefault(item.document_id, []).append(item)
+
+        for doc_id in rescue_candidates:
+            pool = [
+                item
+                for item in [*struct_by_doc.get(doc_id, []), *ctx_by_doc.get(doc_id, [])]
+                if not _is_low_substance_chunk(item)
+            ]
+            if not pool:
+                pool = [*struct_by_doc.get(doc_id, []), *ctx_by_doc.get(doc_id, [])]
+            if pool:
+                pool.sort(key=lambda item: (_structural_fact_density(item, query_tokens), -item.chunk_index), reverse=True)
+                grouped[doc_id] = [
+                    replace(
+                        pool[0],
+                        score=round(max(self._min_similarity_score, 0.45), 4),
+                        metadata={**(pool[0].metadata or {}), "retrieval_channel": "profile_rescue"},
+                    )
+                ]
+
+        # Respect anti-hallucination: keep documents backed by relevant hits or profile-rescued verifiable chunks.
+        active_docs = [doc_id for doc_id in target_doc_ids if grouped.get(doc_id)]
+        if len(active_docs) < 2:
+            return None
+
+        per_doc_quota = max(2, min(5, MAX_COMPARATIVE_CONTEXT_CHUNKS // len(active_docs)))
 
         per_doc_candidates: dict[str, list] = {}
         for doc_id in active_docs:
@@ -903,7 +1014,12 @@ class AskDocumentChat:
 
         doc_rank = {doc_id: idx for idx, doc_id in enumerate(ordered_docs)}
         final_items.sort(key=lambda item: (doc_rank.get(item.document_id, 999), item.chunk_index))
-        return final_items
+        selected_profiles = [
+            profiles_by_doc[doc_id]
+            for doc_id in ordered_docs
+            if doc_id in profiles_by_doc
+        ][:MAX_PROFILE_PROMPT_DOCS]
+        return final_items, selected_profiles
 
     def _expand_neighbor_chunks(self, seeds: list, question: str = "") -> list:
         """Expands contiguous chunks (same section or child subsections) within Groq token budget without duplicates."""
@@ -1092,10 +1208,10 @@ class AskDocumentChat:
         self,
         question: str,
         document_ids: list[str] | None,
-    ) -> tuple[list, list[str]]:
+    ) -> tuple[list, list[str], list]:
         catalog_docs = self._resolve_catalog_documents(document_ids)
         if not catalog_docs:
-            return [], []
+            return [], [], []
 
         catalog_names = [fname.strip() if fname and fname.strip() else doc_id for doc_id, fname in catalog_docs]
         doc_context_fetcher = getattr(self._search_similar_chunks, "get_document_context", None)
@@ -1152,11 +1268,19 @@ class AskDocumentChat:
                     if pool:
                         try_add(pool[0])
 
+        catalog_doc_ids = [doc_id for doc_id, _ in catalog_docs]
+        profiles_by_doc = self._fetch_authorized_profiles(document_ids=catalog_doc_ids, limit=MAX_CATALOG_DOCUMENTS)
+        catalog_profiles = [
+            profiles_by_doc[doc_id]
+            for doc_id in catalog_doc_ids
+            if doc_id in profiles_by_doc
+        ][:MAX_PROFILE_PROMPT_DOCS]
+
         trimmed = [
             replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
             for result in results[:MAX_CONTEXT_CHUNKS]
         ]
-        return trimmed, catalog_names
+        return trimmed, catalog_names, catalog_profiles
 
     def _resolve_single_target_document(
         self,
@@ -1364,36 +1488,41 @@ class AskDocumentChat:
         self,
         question: str,
         document_ids: list[str] | None,
-    ) -> tuple[list, str, list[str] | None]:
+    ) -> tuple[list, str, list[str] | None, list | None]:
         if self._is_summary_request(question) and document_ids:
             results = self._get_context(question, document_ids=document_ids, mode="summary")
             trimmed = [
                 replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
                 for result in results[:MAX_CONTEXT_CHUNKS]
             ]
-            return trimmed, "summary", None
+            return trimmed, "summary", None, None
 
         if self._is_catalog_request(question):
-            catalog_results, catalog_names = self._prepare_catalog_context(question, document_ids=document_ids)
+            catalog_results, catalog_names, catalog_profiles = self._prepare_catalog_context(
+                question,
+                document_ids=document_ids,
+            )
             if catalog_names:
-                return catalog_results, "catalog", catalog_names
+                return catalog_results, "catalog", catalog_names, catalog_profiles or None
 
         results = self._get_context(question, document_ids=document_ids, mode="qa")
         results = self._filter_relevant_results(results, mode="qa")
+        if self._is_multi_doc_evaluation_request(question):
+            comparative = self._prepare_comparative_context(
+                question,
+                document_ids=document_ids,
+                relevant_initial=results,
+            )
+            if comparative:
+                comp_items, comp_profiles = comparative
+                trimmed = [
+                    replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
+                    for result in comp_items[:MAX_CONTEXT_CHUNKS]
+                ]
+                resolved_mode = "comparative" if self._is_comparison_request(question) else "evaluation"
+                return trimmed, resolved_mode, None, comp_profiles or None
+
         if results:
-            if self._is_multi_doc_evaluation_request(question):
-                comparative = self._prepare_comparative_context(
-                    question,
-                    document_ids=document_ids,
-                    relevant_initial=results,
-                )
-                if comparative:
-                    trimmed = [
-                        replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
-                        for result in comparative[:MAX_CONTEXT_CHUNKS]
-                    ]
-                    resolved_mode = "comparative" if self._is_comparison_request(question) else "evaluation"
-                    return trimmed, resolved_mode, None
             multitopic = self._prepare_multitopic_context(
                 question,
                 document_ids=document_ids,
@@ -1404,14 +1533,14 @@ class AskDocumentChat:
                     replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
                     for result in multitopic[:MAX_CONTEXT_CHUNKS]
                 ]
-                return trimmed, "qa", None
+                return trimmed, "qa", None, None
             seeds = self._balance_results_by_document(results, document_ids=document_ids, question=question)
             results = self._expand_neighbor_chunks(seeds, question=question)
         trimmed = [
             replace(result, content=result.content[:MAX_CONTEXT_CHUNK_LENGTH])
             for result in results[:MAX_CONTEXT_CHUNKS]
         ]
-        return trimmed, "qa", None
+        return trimmed, "qa", None, None
 
     def _invoke_llm(
         self,
@@ -1420,18 +1549,34 @@ class AskDocumentChat:
         history: list,
         mode: str,
         catalog_documents: list[str] | None,
+        document_profiles: list | None = None,
     ) -> str:
+        extra_kwargs: dict[str, object] = {}
         if catalog_documents:
+            extra_kwargs["catalog_documents"] = catalog_documents
+        if document_profiles:
+            extra_kwargs["document_profiles"] = document_profiles
+        if extra_kwargs:
             try:
                 return self._llm_provider.answer_with_context(
                     question,
                     results,
                     history=history,
                     mode=mode,
-                    catalog_documents=catalog_documents,
+                    **extra_kwargs,
                 )
             except TypeError:
-                pass
+                if catalog_documents and document_profiles:
+                    try:
+                        return self._llm_provider.answer_with_context(
+                            question,
+                            results,
+                            history=history,
+                            mode=mode,
+                            catalog_documents=catalog_documents,
+                        )
+                    except TypeError:
+                        pass
         return self._llm_provider.answer_with_context(
             question,
             results,
@@ -1447,18 +1592,34 @@ class AskDocumentChat:
         history: list,
         mode: str,
         catalog_documents: list[str] | None,
+        document_profiles: list | None = None,
     ) -> Iterator[str]:
+        extra_kwargs: dict[str, object] = {}
         if catalog_documents:
+            extra_kwargs["catalog_documents"] = catalog_documents
+        if document_profiles:
+            extra_kwargs["document_profiles"] = document_profiles
+        if extra_kwargs:
             try:
                 return stream_fn(
                     question,
                     results,
                     history=history,
                     mode=mode,
-                    catalog_documents=catalog_documents,
+                    **extra_kwargs,
                 )
             except TypeError:
-                pass
+                if catalog_documents and document_profiles:
+                    try:
+                        return stream_fn(
+                            question,
+                            results,
+                            history=history,
+                            mode=mode,
+                            catalog_documents=catalog_documents,
+                        )
+                    except TypeError:
+                        pass
         return stream_fn(question, results, history=history, mode=mode)
 
     def execute(
@@ -1472,8 +1633,11 @@ class AskDocumentChat:
             history = self._chat_history_repository.get_user_history(session_id, limit=MAX_HISTORY_MESSAGES)
 
         try:
-            results, mode, catalog_documents = self._prepare_context_and_mode(question, document_ids=document_ids)
-            if not results and not catalog_documents:
+            results, mode, catalog_documents, document_profiles = self._prepare_context_and_mode(
+                question,
+                document_ids=document_ids,
+            )
+            if not results and not catalog_documents and not document_profiles:
                 answer = INSUFFICIENT_EVIDENCE_ANSWER
                 if session_id and self._chat_history_repository:
                     self._chat_history_repository.save_turn(session_id, question, answer, [])
@@ -1485,6 +1649,7 @@ class AskDocumentChat:
                 history=history,
                 mode=mode,
                 catalog_documents=catalog_documents,
+                document_profiles=document_profiles,
             )
         except ExternalServiceError as exc:
             return ChatAnswer(
@@ -1512,14 +1677,17 @@ class AskDocumentChat:
             history = self._chat_history_repository.get_user_history(session_id, limit=MAX_HISTORY_MESSAGES)
 
         try:
-            results, mode, catalog_documents = self._prepare_context_and_mode(question, document_ids=document_ids)
+            results, mode, catalog_documents, document_profiles = self._prepare_context_and_mode(
+                question,
+                document_ids=document_ids,
+            )
         except ExternalServiceError as exc:
             yield ("meta", {"provider_status": exc.provider_status, "sources": []})
             yield ("delta", ASSISTANT_ERROR_ANSWER)
             yield ("done", ASSISTANT_ERROR_ANSWER)
             return
 
-        if not results and not catalog_documents:
+        if not results and not catalog_documents and not document_profiles:
             yield ("meta", {"provider_status": "insufficient_evidence", "sources": []})
             yield ("delta", INSUFFICIENT_EVIDENCE_ANSWER)
             if session_id and self._chat_history_repository:
@@ -1541,6 +1709,7 @@ class AskDocumentChat:
                     history=history,
                     mode=mode,
                     catalog_documents=catalog_documents,
+                    document_profiles=document_profiles,
                 ):
                     if delta:
                         chunks_emitted.append(delta)
@@ -1552,6 +1721,7 @@ class AskDocumentChat:
                     history=history,
                     mode=mode,
                     catalog_documents=catalog_documents,
+                    document_profiles=document_profiles,
                 )
                 chunks_emitted.append(full)
                 yield ("delta", full)

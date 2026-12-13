@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from psycopg.errors import LockNotAvailable
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -102,6 +102,18 @@ class DocumentWriterPg:
             tenant_id=document.tenant_id,
         )
 
+    def update_document_profile(self, document_id: str, profile: dict) -> None:
+        """Persists a generated document_profile JSONB without touching metadata or ownership columns."""
+        try:
+            self._session.execute(
+                update(DocumentModel)
+                .where(DocumentModel.document_id == document_id)
+                .values(document_profile=profile, updated_at=datetime.now(UTC))
+            )
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
 
     @contextmanager
     def indexing_transaction(self, document_id: str) -> Iterator[None]:

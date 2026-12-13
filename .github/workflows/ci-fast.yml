@@ -132,6 +132,7 @@ jobs:
               "APP_ENV", "APP_NAME", "LOG_LEVEL", "CORS_ORIGINS", "DATABASE_URL",
               "DOCUMENT_STORAGE_BASE_PATH", "MAX_CHUNK_SIZE", "CHUNK_OVERLAP",
               "AUTH_JWT_PUBLIC_KEY_PATH", "AUTH_JWT_ALGORITHM", "AUTH_IDENTITY_URL", "PGPASSWORD",
+              "GROQ_API_KEY", "GROQ_CHAT_MODEL", "DOCUMENT_PROFILE_ENABLED", "DOCUMENT_PROFILE_TIMEOUT_SECONDS",
           }
           assert json.loads(embedding_env["CORS_ORIGINS"]) == [
               "http://localhost:3000", "http://127.0.0.1:3000",

@@ -27,7 +27,7 @@ GRANT SELECT (message_id, session_id, owner_user_id, role, content, created_at),
     ON public.chat_messages TO rag_chat_runtime;
 GRANT SELECT (message_id, conversation_id, owner_user_id, role, content, created_at)
     ON public.conversation_messages TO rag_chat_runtime;
-GRANT SELECT (document_id, owner_user_id, tenant_id, metadata)
+GRANT SELECT (document_id, owner_user_id, tenant_id, metadata, document_profile)
     ON public.documents TO rag_chat_runtime;
 GRANT SELECT (chunk_id, document_id, chunk_index, chunk_content, content_tsv, embedding, metadata)
     ON public.document_embeddings TO rag_chat_runtime;

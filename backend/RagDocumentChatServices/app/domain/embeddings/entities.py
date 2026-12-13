@@ -10,3 +10,10 @@ class SearchResult:
     score: float
     filename: str | None = None
     metadata: dict | None = None
+
+
+@dataclass(frozen=True)
+class DocumentProfileRecord:
+    document_id: str
+    filename: str | None
+    profile: dict

@@ -1,0 +1,282 @@
+from contextlib import contextmanager
+import io
+import json
+from urllib import error as urllib_error
+
+from app.application.documents.use_cases.ingest_existing_document import IngestExistingDocument
+from app.domain.documents import Document, DocumentStatus
+from app.domain.embeddings import DocumentChunk
+from app.infrastructure.ai.document_profile_generator import (
+    GroqDocumentProfileGenerator,
+    build_representative_sample,
+    normalize_document_profile,
+    parse_profile_json,
+)
+
+
+class _FakeHTTPResponse:
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _chunk(idx: int, content: str, section: str | None = None) -> DocumentChunk:
+    meta = {"filename": "Documento_A.md"}
+    if section:
+        meta["section"] = section
+    return DocumentChunk(
+        document_id="doc-a",
+        chunk_index=idx,
+        content=content,
+        metadata=meta,
+    )
+
+
+def test_representative_sample_is_bounded_and_captures_deep_structurally_dense_chunks():
+    chunks = [
+        _chunk(i, f"Bloque narrativo {i} con texto descriptivo general sin tablas ni pares clave valor. " * 6, f"Sección {i}")
+        for i in range(40)
+    ]
+    chunks[32] = _chunk(
+        32,
+        "Parámetros técnicos:\nPlazo: 15 días\nVigencia: 24 meses\nSoporte: 24/7\nCódigo: REG-2026-01",
+        "Datos Generales",
+    )
+
+    sample = build_representative_sample("Documento_A.md", chunks, max_chars=4_000)
+    assert len(sample) <= 4_000
+    assert "Estructura detectada:" in sample
+    assert "REG-2026-01" in sample
+    assert "[Fragmento #32" in sample
+
+
+def test_profile_generator_parses_markdown_fenced_json_and_normalizes_schema():
+    fenced_json = """```json
+    {
+      "official_title": "Manual Operativo Alfa",
+      "document_type": "manual",
+      "executive_summary": "Establece lineamientos de operación, plazos de entrega y control de calidad.",
+      "key_attributes": [
+        {"key": "Plazo", "value": "15 días hábiles"},
+        {"key": "Vigencia", "value": "24 meses"}
+      ],
+      "main_sections": ["1. Alcance", "2. Procedimientos", "1. Alcance"]
+    }
+    ```"""
+    parsed = parse_profile_json(fenced_json)
+    assert parsed is not None
+    normalized = normalize_document_profile(parsed, filename="Documento_A.md")
+    assert normalized == {
+        "schema_version": 1,
+        "official_title": "Manual Operativo Alfa",
+        "document_type": "manual",
+        "executive_summary": "Establece lineamientos de operación, plazos de entrega y control de calidad.",
+        "key_attributes": {"Plazo": "15 días hábiles", "Vigencia": "24 meses"},
+        "main_sections": ["1. Alcance", "2. Procedimientos"],
+    }
+
+    captured_requests: list[dict] = []
+
+    def fake_urlopen(req, timeout=0):
+        captured_requests.append(json.loads(req.data.decode("utf-8")))
+        return _FakeHTTPResponse({"choices": [{"message": {"content": fenced_json}}]})
+
+    gen = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        model="fixture-model",
+        max_completion_tokens=900,
+        urlopen_fn=fake_urlopen,
+        sleep_fn=lambda _: None,
+    )
+    profile = gen.generate(
+        filename="Documento_A.md",
+        chunks=[_chunk(0, "Plazo: 15 días hábiles. Vigencia: 24 meses.", "Datos Generales")],
+    )
+    assert profile is not None
+    assert profile["official_title"] == "Manual Operativo Alfa"
+    assert profile["key_attributes"]["Plazo"] == "15 días hábiles"
+    assert captured_requests[0]["max_completion_tokens"] == 900
+    assert captured_requests[0]["response_format"] == {"type": "json_object"}
+
+
+def test_profile_generator_retries_on_http_429_with_backoff_and_succeeds():
+    attempts = 0
+    sleeps: list[float] = []
+
+    def fake_urlopen(req, timeout=0):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise urllib_error.HTTPError(
+                url=req.full_url,
+                code=429,
+                msg="Too Many Requests",
+                hdrs={"Retry-After": "1.5"},
+                fp=io.BytesIO(b"{}"),
+            )
+        return _FakeHTTPResponse(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "official_title": "Procedimiento C",
+                                    "document_type": "procedimiento",
+                                    "executive_summary": "Describe los pasos de verificación periódica.",
+                                    "key_attributes": {"Frecuencia": "Mensual"},
+                                    "main_sections": ["1. Verificación"],
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        )
+
+    gen = GroqDocumentProfileGenerator(
+        api_key="synthetic-key",
+        max_retries_429=2,
+        urlopen_fn=fake_urlopen,
+        sleep_fn=sleeps.append,
+    )
+    profile = gen.generate(
+        filename="Procedimiento_C.md",
+        chunks=[_chunk(0, "Frecuencia: Mensual. Pasos de verificación periódica.", "1. Verificación")],
+    )
+    assert attempts == 2
+    assert sleeps == [1.5]
+    assert profile is not None
+    assert profile["key_attributes"] == {"Frecuencia": "Mensual"}
+
+
+def test_profile_generator_fails_open_on_missing_key_http_error_or_invalid_json():
+    sample_chunks = [_chunk(0, "Contenido verificable de ejemplo con plazo de 10 días.", "Alcance")]
+
+    # 1. Missing API key -> None (zero HTTP calls).
+    called = False
+
+    def should_not_call(req, timeout=0):
+        nonlocal called
+        called = True
+        raise AssertionError("Must not call network without API key")
+
+    assert GroqDocumentProfileGenerator(api_key="", urlopen_fn=should_not_call).generate(
+        filename="Documento_A.md",
+        chunks=sample_chunks,
+    ) is None
+    assert called is False
+
+    # 2. HTTP 500 error -> None (fail-open).
+    def http_500(req, timeout=0):
+        raise urllib_error.HTTPError(req.full_url, 500, "Server Error", hdrs={}, fp=io.BytesIO(b""))
+
+    assert GroqDocumentProfileGenerator(api_key="synthetic-key", urlopen_fn=http_500, sleep_fn=lambda _: None).generate(
+        filename="Documento_A.md",
+        chunks=sample_chunks,
+    ) is None
+
+    # 3. Invalid non-JSON output -> None (fail-open).
+    def invalid_json(req, timeout=0):
+        return _FakeHTTPResponse({"choices": [{"message": {"content": "Texto libre sin formato JSON"}}]})
+
+    assert GroqDocumentProfileGenerator(api_key="synthetic-key", urlopen_fn=invalid_json).generate(
+        filename="Documento_A.md",
+        chunks=sample_chunks,
+    ) is None
+
+
+def test_ingest_existing_document_saves_profile_after_commit_and_fails_open_without_touching_chunks():
+    events: list[str] = []
+
+    class _FakeReader:
+        def get_by_id(self, document_id: str) -> Document:
+            return Document(
+                document_id=document_id,
+                filename="Manual_B.md",
+                storage_path="uploads/Manual_B.md",
+                mime_type="text/markdown",
+                status=DocumentStatus.PENDING,
+                metadata={"owner_user_id": "42"},
+            )
+
+    class _FakeWriter:
+        def __init__(self) -> None:
+            self.saved_profiles: list[tuple[str, dict]] = []
+
+        @contextmanager
+        def indexing_transaction(self, document_id: str):
+            events.append("tx_begin")
+            yield
+            events.append("tx_commit")
+
+        def update_document_profile(self, document_id: str, profile: dict) -> None:
+            events.append("profile_update")
+            self.saved_profiles.append((document_id, profile))
+
+    class _FakePathResolver:
+        def resolve(self, storage_path: str) -> str:
+            return storage_path
+
+    class _FakeExtractor:
+        def execute(self, file_path: str, mime_type: str) -> str:
+            return "# Manual B\n\nPlazo: 20 días."
+
+    class _FakeEmbeddingCreator:
+        def execute(self, document_id: str, text: str, metadata: dict | None = None):
+            events.append("embeddings_created")
+            return [_chunk(0, text, "Manual B")]
+
+    class _OkProfileGenerator:
+        def generate(self, *, filename: str, chunks: list):
+            events.append("profile_generated")
+            return {
+                "schema_version": 1,
+                "official_title": "Manual B",
+                "document_type": "manual",
+                "executive_summary": "Manual operativo sintético.",
+                "key_attributes": {"Plazo": "20 días"},
+                "main_sections": ["Manual B"],
+            }
+
+    writer = _FakeWriter()
+    uc = IngestExistingDocument(
+        document_reader=_FakeReader(),
+        document_writer=writer,
+        path_resolver=_FakePathResolver(),
+        content_extractor=_FakeExtractor(),
+        embedding_creator=_FakeEmbeddingCreator(),
+        profile_generator=_OkProfileGenerator(),
+    )
+    uc.execute("doc-b")
+    # Profile generation & persistence MUST happen strictly AFTER tx_commit!
+    assert events == ["tx_begin", "embeddings_created", "tx_commit", "profile_generated", "profile_update"]
+    assert len(writer.saved_profiles) == 1
+    assert writer.saved_profiles[0][0] == "doc-b"
+
+    # Now verify fail-open when profile generator raises an unexpected error: indexing still succeeds and saved_profiles is untouched!
+    class _CrashingProfileGenerator:
+        def generate(self, *, filename: str, chunks: list):
+            raise RuntimeError("Simulated provider outage")
+
+    events.clear()
+    writer_fail = _FakeWriter()
+    uc_fail = IngestExistingDocument(
+        document_reader=_FakeReader(),
+        document_writer=writer_fail,
+        path_resolver=_FakePathResolver(),
+        content_extractor=_FakeExtractor(),
+        embedding_creator=_FakeEmbeddingCreator(),
+        profile_generator=_CrashingProfileGenerator(),
+    )
+    uc_fail.execute("doc-b")
+    assert events == ["tx_begin", "embeddings_created", "tx_commit"]
+    assert writer_fail.saved_profiles == []
