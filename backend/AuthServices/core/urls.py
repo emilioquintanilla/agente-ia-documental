@@ -31,6 +31,7 @@ from users.cookie_session import (
     CookieSessionLogoutView,
     CookieSessionRefreshView,
 )
+from users.document_parser_settings import DocumentParserSettingsView
 from users.ollama_integrations import (
     ActiveAIProviderView,
     OllamaModelsView,
@@ -49,6 +50,7 @@ urlpatterns = [
     path('api/users/session/logout/', CookieSessionLogoutView.as_view(), name='cookie_session_logout'),
     path('api/audit-logs/', AuditLogListView.as_view(), name='audit_logs_list'),
     path('api/integrations/ai/provider/', ActiveAIProviderView.as_view(), name='ai_active_provider'),
+    path('api/integrations/document-parser/', DocumentParserSettingsView.as_view(), name='document_parser_settings'),
     path('api/integrations/groq/', GroqSettingsView.as_view(), name='groq_settings'),
     path('api/integrations/groq/credentials/', GroqCredentialsView.as_view(), name='groq_credentials'),
     path('api/integrations/groq/models/', GroqModelsView.as_view(), name='groq_models'),

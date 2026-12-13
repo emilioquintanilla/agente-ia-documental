@@ -65,3 +65,4 @@ volumes:
   auth_signing_keys:
   auth_verification_keys:
   runtime_secrets:
+  mineru_models:

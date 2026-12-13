@@ -12,6 +12,7 @@ import {
   testGroqConnection,
   type GroqSettings,
 } from "@/features/settings-ai/api/settings-ai.api.ts";
+import { DocumentParserPanel } from "@/features/settings-ai/ui/DocumentParserPanel.tsx";
 import { OllamaConfigPanel } from "@/features/settings-ai/ui/OllamaConfigPanel.tsx";
 import { Button } from "@/shared/components/Button/Button.tsx";
 import { PageHeader } from "@/shared/components/PageHeader/PageHeader.tsx";
@@ -505,6 +506,14 @@ export function SettingsAIPage({ onNavigate }: PageProps) {
               </p>
             </section>
           </div>
+        )}
+
+        {!loading && (
+          <DocumentParserPanel
+            authClient={authClient}
+            onNotice={setNotice}
+            onError={setError}
+          />
         )}
       </main>
     </AppShell>

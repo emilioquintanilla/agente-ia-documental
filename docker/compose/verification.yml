@@ -28,10 +28,14 @@ services:
     ports: !reset []
     environment:
       GROQ_API_KEY: ""
+      DOCUMENT_PARSER_DEFAULT_TIER: "flash"
+      DOCUMENT_PARSER_MAX_TIER: "basic"
+      MINERU_MODEL_SOURCE: "local"
       OMP_NUM_THREADS: "2"
       MKL_NUM_THREADS: "2"
     volumes: !override
       - verification_documents:/app/documents
+      - verification_mineru_home:/app/mineru_home
       - auth_verification_keys:/app/auth_keys:ro
   document-search-service:
     container_name: !reset null
@@ -76,3 +80,4 @@ services:
 
 volumes:
   verification_documents:
+  verification_mineru_home:

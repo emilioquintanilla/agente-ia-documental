@@ -1,3 +1,7 @@
+import {
+  SUPPORTED_DOCUMENT_ACCEPT,
+  SUPPORTED_DOCUMENT_FORMATS_LABEL,
+} from "@/features/documents/lib/supported-formats.ts";
 import { FileText, Mic, Plus, Send, Square, Trash2 } from "lucide-react";
 import type { ChangeEvent, KeyboardEvent, RefObject } from "react";
 import { useDictation } from "./useDictation.ts";
@@ -43,16 +47,20 @@ export function ChatComposer({
   return (
     <footer className={`composer ${isStarterState ? "starter-composer" : ""}`}>
       {selectedFile && (
-        <div className="attachment-bar">
+        <div className="attachment-bar" role="status" aria-live="polite">
           <FileText size={16} aria-hidden="true" />
-          <span>{selectedFile.name}</span>
+          <span>
+            {isBusy
+              ? `Convirtiendo e indexando ${selectedFile.name}…`
+              : selectedFile.name}
+          </span>
           <button
             type="button"
             className="mini-action"
             onClick={onUploadOnly}
             disabled={isBusy}
           >
-            Procesar
+            {isBusy ? "Procesando…" : "Procesar"}
           </button>
           <button
             type="button"
@@ -71,6 +79,7 @@ export function ChatComposer({
           onClick={onOpenFilePicker}
           disabled={isBusy}
           aria-label="Adjuntar documento"
+          title={`Adjuntar documento (${SUPPORTED_DOCUMENT_FORMATS_LABEL})`}
         >
           <Plus size={20} />
         </button>
@@ -111,8 +120,9 @@ export function ChatComposer({
         </button>
       </div>
       <p className="composer-help" id="composer-help">
-        Enter para enviar · Mayús + Enter para una nueva línea. Comprueba las
-        fuentes de cada respuesta.
+        Enter para enviar · Mayús + Enter para una nueva línea · Formatos:{" "}
+        {SUPPORTED_DOCUMENT_FORMATS_LABEL}. Comprueba las fuentes de cada
+        respuesta.
       </p>
       {dictation.error && (
         <p role="alert" className="composer-help">
@@ -124,6 +134,7 @@ export function ChatComposer({
         className="hidden-file"
         aria-label="Archivo adjunto"
         type="file"
+        accept={SUPPORTED_DOCUMENT_ACCEPT}
         onChange={onFileChange}
       />
     </footer>

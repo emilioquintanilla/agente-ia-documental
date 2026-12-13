@@ -13,9 +13,16 @@ BEGIN
        OR has_column_privilege(current_user, 'public.documents', 'owner_user_id', 'UPDATE')
        OR has_column_privilege(current_user, 'public.documents', 'storage_path', 'UPDATE')
        OR has_column_privilege(current_user, 'public.documents', 'metadata', 'UPDATE')
-       OR has_any_column_privilege(current_user, 'public.document_embeddings', 'UPDATE') THEN
+       OR has_any_column_privilege(current_user, 'public.document_embeddings', 'UPDATE')
+       OR has_column_privilege(current_user, 'public.tenant_integrations', 'secrets_encrypted', 'SELECT')
+       OR has_column_privilege(current_user, 'public.tenant_integrations', 'updated_by_user_id', 'SELECT')
+       OR has_table_privilege(current_user, 'public.tenant_integrations', 'INSERT')
+       OR has_table_privilege(current_user, 'public.tenant_integrations', 'UPDATE')
+       OR has_table_privilege(current_user, 'public.tenant_integrations', 'DELETE') THEN
         RAISE EXCEPTION 'embedding_runtime exceeds its permissions';
     END IF;
+
+    PERFORM tenant_id, provider, status, config FROM public.tenant_integrations LIMIT 1;
 
     INSERT INTO public.documents (filename, storage_path, mime_type)
     VALUES ('fixture.txt', 'fixture.txt', 'text/plain') RETURNING document_id INTO fixture_id;

@@ -24,6 +24,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PATH=/opt/tesseract/bin:$PATH
 ENV LD_LIBRARY_PATH=/opt/tesseract/lib
 ENV TESSDATA_PREFIX=/opt/tesseract/share/tessdata
+ENV MINERU_HOME=/app/mineru_home
 
 WORKDIR /app
 
@@ -33,7 +34,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10004 embedding \
     && useradd --uid 10004 --gid embedding --no-create-home embedding \
-    && install -d -o embedding -g embedding /app/documents
+    && install -d -o embedding -g embedding /app/documents /app/mineru_home \
+    && chown -R 10004:10004 /app/mineru_home
 
 RUN pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 
@@ -45,6 +47,7 @@ COPY app ./app
 COPY --from=ocr-build /opt/tesseract /opt/tesseract
 # Image OCR does not support remote URLs or archives. Do not ship their XML parser.
 RUN tesseract --version \
+    && MINERU_UPDATE_CHECK_ENABLED=false MINERU_TELEMETRY_DISABLED=1 mineru-kit parse --help >/dev/null \
     && for package in libxml2 libarchive13t64 libcurl4t64; do \
          if dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then \
            echo "Unexpected installed native dependency: $package" >&2; exit 1; fi; done \

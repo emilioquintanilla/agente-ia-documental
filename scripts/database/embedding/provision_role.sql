@@ -33,4 +33,7 @@ GRANT SELECT (chunk_id, document_id, created_at),
     INSERT (document_id, chunk_index, chunk_content, embedding, embedding_model, metadata),
     DELETE ON public.document_embeddings TO embedding_runtime;
 
+GRANT SELECT (tenant_id, provider, status, config)
+    ON public.tenant_integrations TO embedding_runtime;
+
 COMMIT;

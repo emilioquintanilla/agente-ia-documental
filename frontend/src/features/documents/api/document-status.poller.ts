@@ -6,7 +6,7 @@ import type { MaybeClient } from "@/shared/api/types.ts";
 import { getDocumentStatus } from "./document.api";
 
 const DEFAULT_INTERVAL_MS = 1500;
-const DEFAULT_TIMEOUT_MS = 60000;
+const DEFAULT_TIMEOUT_MS = 300000;
 
 function delay(ms: number) {
   return new Promise((resolve) => {

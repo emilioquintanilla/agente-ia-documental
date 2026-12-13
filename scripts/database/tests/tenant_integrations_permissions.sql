@@ -104,6 +104,45 @@ BEGIN
 END
 $$;
 
+-- 4b. Verificar que embedding_runtime solo lee columnas no sensibles de tenant_integrations.
+RESET ROLE;
+SET LOCAL ROLE embedding_runtime;
+
+DO $$
+DECLARE
+    cfg jsonb;
+BEGIN
+    SELECT config INTO cfg
+    FROM public.tenant_integrations
+    WHERE tenant_id = 'r1-tenant-a' AND provider = 'groq' AND status = 'ENABLED';
+
+    IF cfg IS NULL THEN
+        RAISE EXCEPTION 'embedding_runtime could not read non-secret tenant_integrations config';
+    END IF;
+
+    BEGIN
+        PERFORM secrets_encrypted FROM public.tenant_integrations LIMIT 1;
+        RAISE EXCEPTION 'embedding_runtime was able to read secrets_encrypted';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+
+    BEGIN
+        PERFORM updated_by_user_id FROM public.tenant_integrations LIMIT 1;
+        RAISE EXCEPTION 'embedding_runtime was able to read updated_by_user_id';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+
+    BEGIN
+        UPDATE public.tenant_integrations SET status = 'DISABLED' WHERE tenant_id = 'r1-tenant-a';
+        RAISE EXCEPTION 'embedding_runtime was able to UPDATE tenant_integrations';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+END
+$$;
+
 -- 5. Verificar borrado en cascada al eliminar tenant.
 RESET ROLE;
 DELETE FROM public.tenants WHERE tenant_id = 'r1-tenant-a';

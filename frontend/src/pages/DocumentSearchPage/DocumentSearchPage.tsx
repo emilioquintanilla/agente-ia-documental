@@ -96,6 +96,12 @@ import { LibraryPagination } from "@/features/document-library/ui/LibraryPaginat
 import { waitForDocumentProcessed } from "@/features/documents/api/document-status.poller";
 import { uploadDocument } from "@/features/documents/api/document.api";
 import { isDocumentProcessed } from "@/features/documents/lib/document-status.ts";
+import {
+  isConvertibleOfficeOrPdfFile,
+  isSupportedDocumentFile,
+  SUPPORTED_DOCUMENT_ACCEPT,
+  SUPPORTED_DOCUMENT_FORMATS_LABEL,
+} from "@/features/documents/lib/supported-formats.ts";
 import { openGoogleDrivePicker } from "@/features/google-drive-import/google-picker.ts";
 import { useDriveConnection } from "@/features/google-drive-import/useDriveConnection.ts";
 
@@ -134,6 +140,7 @@ export function DocumentSearchPage({
     (DocumentPreview & { document: DocumentItem }) | null
   >(null);
   const [actionError, setActionError] = useState("");
+  const [uploadStatus, setUploadStatus] = useState("");
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [deleteModal, setDeleteModal] = useState<{
     open: boolean;
@@ -290,6 +297,18 @@ export function DocumentSearchPage({
     const file = event.target.files?.[0];
     if (!file) return;
     setActionError("");
+    if (!isSupportedDocumentFile(file)) {
+      setActionError(
+        `Formato no soportado para «${file.name}». Usa ${SUPPORTED_DOCUMENT_FORMATS_LABEL}.`,
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    setUploadStatus(
+      isConvertibleOfficeOrPdfFile(file)
+        ? `Convirtiendo e indexando «${file.name}» localmente…`
+        : `Procesando e indexando «${file.name}»…`,
+    );
     try {
       await runDocumentUpload({
         transfers,
@@ -304,6 +323,7 @@ export function DocumentSearchPage({
       const err = toError(caughtError);
       setActionError(err.message);
     } finally {
+      setUploadStatus("");
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -572,6 +592,7 @@ export function DocumentSearchPage({
         <input
           type="file"
           ref={fileInputRef}
+          accept={SUPPORTED_DOCUMENT_ACCEPT}
           onChange={handleUploadFile}
           style={{ display: "none" }}
         />
@@ -585,7 +606,10 @@ export function DocumentSearchPage({
                 <span>KronDocs · Biblioteca</span>
               </p>
               <h1>Documentos</h1>
-              <p>Gestiona y organiza todos tus archivos empresariales</p>
+              <p>
+                Gestiona y organiza tus archivos (
+                {SUPPORTED_DOCUMENT_FORMATS_LABEL})
+              </p>
             </div>
             <div className="library-header-actions">
               {hasTenantPermission(currentUser, "use_google_drive") && (
@@ -619,12 +643,23 @@ export function DocumentSearchPage({
                 className="action-button-primary"
                 type="button"
                 onClick={handleTriggerUpload}
-                disabled={!canUploadDocuments}
+                disabled={!canUploadDocuments || Boolean(uploadStatus)}
               >
-                <Upload size={16} /> Subir Archivo
+                <Upload size={16} />{" "}
+                {uploadStatus ? "Procesando archivo…" : "Subir Archivo"}
               </button>
             </div>
           </div>
+
+          {uploadStatus && (
+            <div
+              className="settings-ai-alert settings-ai-alert-ok"
+              role="status"
+              aria-live="polite"
+            >
+              {uploadStatus}
+            </div>
+          )}
 
           {/* Tarjetas de Estadísticas KPI */}
           <div className="kpi-container">

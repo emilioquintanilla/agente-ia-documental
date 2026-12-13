@@ -18,6 +18,7 @@ class IngestExistingDocument:
         content_extractor: ExtractDocumentContent,
         embedding_creator: CreateDocumentEmbeddings,
         profile_generator=None,
+        parser_settings_reader=None,
     ) -> None:
         self._document_reader = document_reader
         self._document_writer = document_writer
@@ -25,6 +26,7 @@ class IngestExistingDocument:
         self._content_extractor = content_extractor
         self._embedding_creator = embedding_creator
         self._profile_generator = profile_generator
+        self._parser_settings_reader = parser_settings_reader
 
     def execute(self, document_id: str, authorize: Callable[[Document], bool] | None = None) -> None:
         filename = ""
@@ -35,7 +37,14 @@ class IngestExistingDocument:
                 raise DocumentNotFoundError(f"Document {document_id} was not found.")
             filename = document.filename
             file_path = self._path_resolver.resolve(document.storage_path)
-            text = self._content_extractor.execute(file_path, document.mime_type)
+            tenant_tier = None
+            tier_reader = getattr(self._parser_settings_reader, "get_tenant_tier", None)
+            if callable(tier_reader):
+                tenant_tier = tier_reader(document.tenant_id)
+            if tenant_tier is not None:
+                text = self._content_extractor.execute(file_path, document.mime_type, tier=tenant_tier)
+            else:
+                text = self._content_extractor.execute(file_path, document.mime_type)
             metadata = {
                 **(document.metadata or {}),
                 "filename": document.filename,

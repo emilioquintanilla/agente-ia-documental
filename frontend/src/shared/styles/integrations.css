@@ -559,8 +559,93 @@
   background: var(--primary);
 }
 
+.settings-ai-parser-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-ai-parser-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.settings-ai-parser-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.settings-ai-parser-option:hover:not(.is-locked) {
+  border-color: var(--accent);
+}
+
+.settings-ai-parser-option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.settings-ai-parser-option.is-locked {
+  opacity: 0.72;
+  cursor: not-allowed;
+  background: var(--surface-subtle);
+}
+
+.settings-ai-parser-option-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-ai-parser-option-header input[type="radio"] {
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.settings-ai-parser-option-desc {
+  font-size: 0.83rem;
+  font-weight: 400;
+  color: var(--foreground-muted);
+  line-height: 1.45;
+}
+
+.settings-ai-parser-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground-muted);
+}
+
+.settings-ai-parser-lock-note {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--foreground-muted);
+  line-height: 1.35;
+}
+
 @media (max-width: 760px) {
   .settings-ai-page {
     padding: 20px 16px 32px;
+  }
+
+  .settings-ai-parser-options {
+    grid-template-columns: 1fr;
   }
 }
