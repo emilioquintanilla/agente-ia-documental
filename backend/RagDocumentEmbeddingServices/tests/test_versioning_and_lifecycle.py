@@ -251,17 +251,23 @@ def test_upload_body_limit_middleware_protects_versions_endpoint():
     app = FastAPI()
     app.add_middleware(UploadBodyLimitMiddleware)
 
+    @app.get("/api/v1/health")
+    def _dummy_health():
+        return {"status": "ok"}
+
     @app.post("/api/v1/documents/{document_id}/versions")
     def _dummy_versions(document_id: str):
         return {"ok": True}
 
-    client = TestClient(app)
-    oversized = client.post(
-        "/api/v1/documents/doc-v1/versions",
-        headers={"Content-Length": str(MAX_UPLOAD_BODY_BYTES + 1)},
-        content=b"x",
-    )
-    assert oversized.status_code == 413
+    with TestClient(app) as client:
+        health = client.get("/api/v1/health")
+        assert health.status_code == 200
+        oversized = client.post(
+            "/api/v1/documents/doc-v1/versions",
+            headers={"Content-Length": str(MAX_UPLOAD_BODY_BYTES + 1)},
+            content=b"x",
+        )
+        assert oversized.status_code == 413
 
 
 def test_lifecycle_route_enforces_can_manage_document(monkeypatch):
