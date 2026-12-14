@@ -918,19 +918,21 @@
 @media (max-width: 767px) {
   .documents-control-filters {
     width: 100%;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-    gap: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
   }
 
   .documents-control-filters .lifecycle-filter-control,
   .documents-control-filters .sort-control {
+    flex: 1 1 150px;
     min-width: 0;
-    width: 100%;
   }
 
   .documents-control-filters select {
     min-width: 0;
+    min-height: 40px;
     width: 100%;
   }
 }
