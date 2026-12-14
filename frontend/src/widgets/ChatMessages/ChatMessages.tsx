@@ -6,6 +6,7 @@ import { hasRealConversationMessages } from "@/entities/conversation/model/conve
 import {
   QUICK_PROMPTS,
   type QuickPromptIcon,
+  type QuickPromptItem,
 } from "@/features/chat/config/quickPrompts.ts";
 import { Message } from "@/features/chat/ui/Message.tsx";
 import type { useExports } from "@/features/document-export/useExports.ts";
@@ -22,6 +23,9 @@ import type { ReactNode, RefObject } from "react";
 interface ChatMessagesProps {
   conversations?: Conversation[];
   greeting?: string;
+  starterSubtitle?: string;
+  quickPrompts?: readonly QuickPromptItem[];
+  showStarterPills?: boolean;
   hasOlderMessages?: boolean;
   historyError?: string;
   historyLoading?: boolean;
@@ -51,6 +55,9 @@ function renderQuickPromptIcon(icon: QuickPromptIcon) {
 
 export function ChatMessages({
   greeting = "Buenos días",
+  starterSubtitle,
+  quickPrompts = QUICK_PROMPTS,
+  showStarterPills = true,
   hasOlderMessages,
   historyError,
   historyLoading,
@@ -108,31 +115,33 @@ export function ChatMessages({
             </div>
             <h1>{greeting}</h1>
             <p className="starter-description">
-              Consulta tu biblioteca vigente o adjunta un archivo. Cada
-              respuesta se respalda con citas verificables.
+              {starterSubtitle ||
+                "Consulta tu biblioteca vigente o adjunta un archivo. Cada respuesta se respalda con citas verificables."}
             </p>
           </div>
           {starterComposer ? (
             <div className="starter-composer-slot">{starterComposer}</div>
           ) : null}
-          <div
-            className="starter-quick-pills"
-            role="group"
-            aria-label="Acciones rápidas"
-          >
-            {QUICK_PROMPTS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="starter-quick-pill"
-                title={item.description}
-                onClick={() => onPrompt?.(item.prompt)}
-              >
-                {renderQuickPromptIcon(item.icon)}
-                <span>{item.title}</span>
-              </button>
-            ))}
-          </div>
+          {showStarterPills && quickPrompts.length > 0 && (
+            <div
+              className="starter-quick-pills"
+              role="group"
+              aria-label="Acciones rápidas"
+            >
+              {quickPrompts.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="starter-quick-pill"
+                  title={item.description}
+                  onClick={() => onPrompt?.(item.prompt)}
+                >
+                  {renderQuickPromptIcon(item.icon)}
+                  <span>{item.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {!isStarterState &&

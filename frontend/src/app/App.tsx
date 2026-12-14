@@ -7,6 +7,7 @@ import {
   UiCapabilitiesProvider,
   useUiCapabilities,
 } from "@/app/providers/UiCapabilitiesProvider.tsx";
+import { UiPreferencesProvider } from "@/app/providers/UiPreferencesProvider.tsx";
 import { LoginPage } from "@/pages/LoginPage/LoginPage.tsx";
 import { ErrorBoundary } from "@/shared/components/ErrorBoundary.tsx";
 import { PageState } from "@/shared/components/PageState.tsx";
@@ -45,6 +46,11 @@ const ProfilePage = lazy(() =>
     default: module.ProfilePage,
   })),
 );
+const SettingsPage = lazy(() =>
+  import("@/pages/SettingsPage/SettingsPage.tsx").then((module) => ({
+    default: module.SettingsPage,
+  })),
+);
 const SettingsAIPage = lazy(() =>
   import("@/pages/SettingsAIPage/SettingsAIPage.tsx").then((module) => ({
     default: module.SettingsAIPage,
@@ -60,6 +66,20 @@ const AuditLogsPage = lazy(() =>
     default: module.AuditLogsPage,
   })),
 );
+
+const SETTINGS_SECTION_ROUTES = new Set<string>([
+  appRoutes.settingsPermissions,
+  appRoutes.settingsSecurity,
+  appRoutes.settingsAppearance,
+  appRoutes.settingsAssistant,
+  appRoutes.settingsShortcuts,
+  appRoutes.settingsPrivacy,
+  appRoutes.settingsUsage,
+  appRoutes.settingsHistory,
+  appRoutes.settingsGuide,
+  appRoutes.settingsAbout,
+  appRoutes.settingsWorkspace,
+]);
 
 export function App() {
   return (
@@ -85,11 +105,13 @@ function AppGate() {
 
   return (
     <UiCapabilitiesProvider>
-      <ConversationsProvider>
-        <NotificationsProvider>
-          <AuthenticatedApp route={route} navigate={navigate} />
-        </NotificationsProvider>
-      </ConversationsProvider>
+      <UiPreferencesProvider>
+        <ConversationsProvider>
+          <NotificationsProvider>
+            <AuthenticatedApp route={route} navigate={navigate} />
+          </NotificationsProvider>
+        </ConversationsProvider>
+      </UiPreferencesProvider>
     </UiCapabilitiesProvider>
   );
 }
@@ -101,31 +123,48 @@ function AuthenticatedApp({
   route: string;
   navigate: (nextRoute: string, replace?: boolean) => void;
 }) {
-  const { currentUser } = useAuthContext();
   const capabilities = useUiCapabilities();
   const conversationsContext = useConversationsContext();
-  const { canUseChat, canUseIntegrations, canAdmin, canManageAiSettings } =
-    capabilities;
+  const {
+    canUseChat,
+    canUseIntegrations,
+    canAdmin,
+    canManageAiSettings,
+    showAdminSection,
+  } = capabilities;
 
-  const activeTenantName =
-    currentUser?.tenantMemberships?.find(
-      (membership) => membership.tenant_id === currentUser.activeTenantId,
-    )?.tenant_name || "";
+  const isAdminSettingsRoute =
+    route === appRoutes.admin ||
+    route === appRoutes.adminUsers ||
+    route === appRoutes.auditLogs ||
+    route === appRoutes.settingsWorkspace;
 
-  const denied =
-    (route === appRoutes.chat && !canUseChat) ||
-    ((route === appRoutes.applications ||
+  const deniedAdminSettings =
+    (isAdminSettingsRoute && (!canAdmin || !showAdminSection)) ||
+    (route === appRoutes.settingsAi &&
+      (!canManageAiSettings || !showAdminSection));
+
+  const deniedChat = route === appRoutes.chat && !canUseChat;
+  const deniedIntegrations =
+    (route === appRoutes.applications ||
       route === appRoutes.googleDriveApplication) &&
-      !canUseIntegrations) ||
-    (route === appRoutes.admin && !canAdmin) ||
-    (route === appRoutes.auditLogs && !canAdmin) ||
-    (route === appRoutes.settingsAi && !canManageAiSettings);
+    !canUseIntegrations;
+
+  const denied = deniedAdminSettings || deniedChat || deniedIntegrations;
 
   useEffect(() => {
-    if (denied) {
-      navigate(canUseChat ? appRoutes.chat : appRoutes.documents, true);
+    if (deniedAdminSettings || deniedIntegrations) {
+      navigate(appRoutes.profile, true);
+    } else if (deniedChat) {
+      navigate(appRoutes.documents, true);
     }
-  }, [denied, canUseChat, navigate]);
+  }, [deniedAdminSettings, deniedIntegrations, deniedChat, navigate]);
+
+  useEffect(() => {
+    if (route === appRoutes.settings) {
+      navigate(appRoutes.profile, true);
+    }
+  }, [route, navigate]);
 
   useEffect(() => {
     const onQuickNewChat = () => {
@@ -138,7 +177,7 @@ function AuthenticatedApp({
       window.removeEventListener("krondocs:quick-new-chat", onQuickNewChat);
   }, [canUseChat, conversationsContext, navigate]);
 
-  if (denied) return null;
+  if (denied || route === appRoutes.settings) return null;
 
   let pageNode = <ChatPage onNavigate={navigate} />;
 
@@ -158,14 +197,23 @@ function AuthenticatedApp({
     pageNode = <ApplicationsPage activeView={route} onNavigate={navigate} />;
   } else if (route === appRoutes.profile) {
     pageNode = <ProfilePage onNavigate={navigate} />;
-  } else if (route === appRoutes.admin) {
-    pageNode = <AdminPage onNavigate={navigate} />;
+  } else if (route === appRoutes.admin || route === appRoutes.adminUsers) {
+    pageNode = (
+      <AdminPage
+        initialSection={
+          route === appRoutes.adminUsers ? "users" : "organization"
+        }
+        onNavigate={navigate}
+      />
+    );
   } else if (route === appRoutes.settingsAi) {
     pageNode = <SettingsAIPage onNavigate={navigate} />;
   } else if (route === appRoutes.studio) {
     pageNode = <StudioPage onNavigate={navigate} />;
   } else if (route === appRoutes.auditLogs) {
     pageNode = <AuditLogsPage onNavigate={navigate} />;
+  } else if (SETTINGS_SECTION_ROUTES.has(route)) {
+    pageNode = <SettingsPage activeRoute={route} onNavigate={navigate} />;
   }
 
   return (
@@ -188,30 +236,15 @@ function AuthenticatedApp({
             </button>
           </div>
         )}
-        <div
-          className="workspace-global-topbar"
-          role="region"
-          aria-label="Barra del espacio de trabajo"
-        >
-          <div className="workspace-global-topbar-context">
-            {activeTenantName ? (
-              <span className="workspace-tenant-pill">{activeTenantName}</span>
-            ) : (
-              <span className="workspace-tenant-pill">KronDocs</span>
-            )}
-          </div>
-          <div className="workspace-global-topbar-actions">
-            <NotificationsBell onNavigate={navigate} variant="desktop" />
-          </div>
-        </div>
         {pageNode}
       </div>
+      <NotificationsBell variant="mobile-host" onNavigate={navigate} />
       <CommandPalette
         onNavigate={navigate}
         canUseChat={Boolean(canUseChat)}
         canUseIntegrations={Boolean(canUseIntegrations)}
-        canAdmin={Boolean(canAdmin)}
-        canManageAiSettings={Boolean(canManageAiSettings)}
+        canAdmin={Boolean(canAdmin && showAdminSection)}
+        canManageAiSettings={Boolean(canManageAiSettings && showAdminSection)}
       />
       <ShortcutsModal />
       <QuickGuideModal />

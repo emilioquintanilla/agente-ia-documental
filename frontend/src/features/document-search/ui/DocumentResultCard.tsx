@@ -2,6 +2,7 @@ import {
   formatVersionBadge,
   lifecycleBadgeClass,
 } from "@/entities/document/lib/lifecycle.ts";
+import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
 import { formatDate } from "@/shared/utils/format.ts";
 import type { DocumentItem } from "@/entities/document/model/types.ts";
 import {
@@ -17,7 +18,7 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 type DocumentAction = (document: DocumentItem) => void;
 interface DocumentResultCardProps {
   document: DocumentItem;
@@ -54,7 +55,6 @@ export function DocumentResultCard({
   permissions = {},
 }: DocumentResultCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const canSendToChat = document.status === "PROCESSED";
@@ -63,24 +63,6 @@ export function DocumentResultCard({
   const canAssign = Boolean(permissions.assign);
   const canManage = Boolean(permissions.manage);
   const { icon: FileIcon, badgeClass } = getFileTypeInfo(document.filename);
-
-  // Cerrar el menú al hacer clic afuera
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (
-        menuOpen &&
-        menuRef.current &&
-        !menuRef.current.contains(event.target as Node) &&
-        !triggerRef.current?.contains(event.target as Node)
-      ) {
-        setMenuOpen(false);
-      }
-    }
-    window.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      window.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [menuOpen]);
 
   const handleAction = (callback: DocumentAction) => {
     callback(document);
@@ -117,105 +99,101 @@ export function DocumentResultCard({
             <button
               ref={triggerRef}
               className={`icon-action-button-v2 3dots-btn ${menuOpen ? "active" : ""}`}
-              onClick={() => setMenuOpen(!menuOpen)}
+              onClick={() => setMenuOpen((prev) => !prev)}
               title="Acciones"
               aria-label={`Acciones de ${document.filename}`}
               aria-expanded={menuOpen}
+              aria-haspopup="menu"
               type="button"
             >
               <MoreVertical size={15} />
             </button>
 
-            {menuOpen && (
-              <div
-                ref={menuRef}
-                className="document-dropdown-menu"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setMenuOpen(false);
-                    triggerRef.current?.focus();
-                  }
-                }}
+            <FloatingPortal
+              open={menuOpen}
+              anchorRef={triggerRef}
+              onClose={() => setMenuOpen(false)}
+              placement="bottom-end"
+              role="region"
+              ariaLabel={`Menú de acciones para ${document.filename}`}
+              className="document-dropdown-menu"
+            >
+              <button
+                className="dropdown-item"
+                onClick={() => handleAction(() => onToggleFavorite(document))}
+                type="button"
               >
+                <Star
+                  size={14}
+                  className={isFavorite ? "favorite-active-star" : ""}
+                  fill={isFavorite ? "currentColor" : "none"}
+                />
+                <span>{isFavorite ? "Quitar de favoritos" : "Favorito"}</span>
+              </button>
+
+              <button
+                className="dropdown-item"
+                disabled={!canDownload}
+                onClick={() => handleAction(onDownload)}
+                type="button"
+              >
+                <Download size={14} />
+                <span>Descargar</span>
+              </button>
+
+              {canManage && onRename ? (
                 <button
                   className="dropdown-item"
-                  onClick={() => handleAction(() => onToggleFavorite(document))}
+                  onClick={() => handleAction(onRename)}
                   type="button"
                 >
-                  <Star
-                    size={14}
-                    className={isFavorite ? "favorite-active-star" : ""}
-                    fill={isFavorite ? "currentColor" : "none"}
-                  />
-                  <span>{isFavorite ? "Quitar de favoritos" : "Favorito"}</span>
+                  <Pencil size={14} />
+                  <span>Renombrar</span>
                 </button>
+              ) : null}
 
-                <button
-                  className="dropdown-item"
-                  disabled={!canDownload}
-                  onClick={() => handleAction(onDownload)}
-                  type="button"
-                >
-                  <Download size={14} />
-                  <span>Descargar</span>
-                </button>
+              <button
+                className="dropdown-item"
+                onClick={() => handleAction(onMoveToFolder)}
+                type="button"
+              >
+                <FolderInput size={14} />
+                <span>Mover a carpeta</span>
+              </button>
 
-                {canManage && onRename ? (
-                  <button
-                    className="dropdown-item"
-                    onClick={() => handleAction(onRename)}
-                    type="button"
-                  >
-                    <Pencil size={14} />
-                    <span>Renombrar</span>
-                  </button>
-                ) : null}
+              <button
+                className="dropdown-item"
+                disabled={!canAssign}
+                onClick={() => handleAction(onAssign)}
+                type="button"
+              >
+                <Send size={14} />
+                <span>Asignar</span>
+              </button>
 
-                <button
-                  className="dropdown-item"
-                  onClick={() => handleAction(onMoveToFolder)}
-                  type="button"
-                >
-                  <FolderInput size={14} />
-                  <span>Mover a carpeta</span>
-                </button>
+              <button
+                className="dropdown-item"
+                disabled={!canSendToChat}
+                onClick={() => handleAction(onSendToChat)}
+                type="button"
+                title={!canSendToChat ? "El archivo debe estar procesado" : ""}
+              >
+                <FileText size={14} />
+                <span>Enviar al chat</span>
+              </button>
 
-                <button
-                  className="dropdown-item"
-                  disabled={!canAssign}
-                  onClick={() => handleAction(onAssign)}
-                  type="button"
-                >
-                  <Send size={14} />
-                  <span>Asignar</span>
-                </button>
+              <div className="dropdown-divider" />
 
-                <button
-                  className="dropdown-item"
-                  disabled={!canSendToChat}
-                  onClick={() => handleAction(onSendToChat)}
-                  type="button"
-                  title={
-                    !canSendToChat ? "El archivo debe estar procesado" : ""
-                  }
-                >
-                  <FileText size={14} />
-                  <span>Enviar al chat</span>
-                </button>
-
-                <div className="dropdown-divider" />
-
-                <button
-                  className="dropdown-item danger"
-                  disabled={!canDelete}
-                  onClick={() => handleAction(onDelete)}
-                  type="button"
-                >
-                  <Trash2 size={14} />
-                  <span>Eliminar</span>
-                </button>
-              </div>
-            )}
+              <button
+                className="dropdown-item danger"
+                disabled={!canDelete}
+                onClick={() => handleAction(onDelete)}
+                type="button"
+              >
+                <Trash2 size={14} />
+                <span>Eliminar</span>
+              </button>
+            </FloatingPortal>
           </div>
         </div>
       </div>

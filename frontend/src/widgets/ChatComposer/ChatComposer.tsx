@@ -19,6 +19,7 @@ interface ComposerProps {
   scopeControl?: ReactNode;
   selectedFile: File | null;
   isStarterState?: boolean;
+  disclaimer?: string;
   onDictate: (transcript: string) => void;
 }
 
@@ -35,6 +36,7 @@ export function ChatComposer({
   scopeControl,
   selectedFile,
   isStarterState = false,
+  disclaimer,
   onDictate,
 }: ComposerProps) {
   const dictation = useDictation(onDictate);
@@ -125,9 +127,9 @@ export function ChatComposer({
         </button>
       </div>
       <p className="composer-help" id="composer-help">
-        Enter para enviar · Mayús + Enter para una nueva línea · Formatos:{" "}
-        {SUPPORTED_DOCUMENT_FORMATS_LABEL}. Comprueba las fuentes de cada
-        respuesta.
+        {disclaimer
+          ? `${disclaimer} · Formatos: ${SUPPORTED_DOCUMENT_FORMATS_LABEL}.`
+          : `Enter para enviar · Mayús + Enter para una nueva línea · Formatos: ${SUPPORTED_DOCUMENT_FORMATS_LABEL}. Comprueba las fuentes de cada respuesta.`}
       </p>
       {dictation.error && (
         <p role="alert" className="composer-help">

@@ -9,9 +9,9 @@ import {
   splitRouteAndSearch,
 } from "../src/app/router/useAppRouter.ts";
 
-test("all 15 declared appRoutes have a defined non-empty title without undefined", () => {
+test("all 28 declared appRoutes have a defined non-empty title without undefined", () => {
   const allRoutes = Object.values(appRoutes);
-  assert.equal(allRoutes.length, 15);
+  assert.equal(allRoutes.length, 28);
   for (const route of allRoutes) {
     assert.ok(routeTitles[route], `Missing route title for ${route}`);
     const fullTitle = getRouteDocumentTitle(route);

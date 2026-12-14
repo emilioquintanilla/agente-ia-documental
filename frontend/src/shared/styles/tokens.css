@@ -124,6 +124,8 @@
   --surface: #182338;
   --surface-subtle: #141e32;
   --surface-hover: #21304c;
+  --surface-elevated: #1c2942;
+  --surface-popover: #1c2942;
 
   --foreground: #f5f7fb;
   --foreground-muted: #b8c2d9;
@@ -176,9 +178,25 @@
   --radius-xl: 24px;
   --radius-pill: 9999px;
 
+  /* Global Z-Index Scale */
+  --z-base: 1;
+  --z-sticky: 100;
+  --z-dropdown: 1000;
+  --z-popover: 1100;
+  --z-modal: 1200;
+  --z-tooltip: 1300;
+
+  /* Reading & Density Tokens */
+  --reading-font-size: 14.5px;
+  --reading-line-height: 1.65;
+  --density-card-pad: 18px;
+  --density-row-pad: 10px;
+
   /* Elevation & Floating Glassmorphism */
   --shadow-sm: 0 4px 14px rgba(5, 8, 18, 0.36);
   --shadow: 0 18px 44px rgba(4, 7, 16, 0.52), 0 2px 10px rgba(4, 7, 16, 0.32);
+  --shadow-lg:
+    0 20px 48px rgba(2, 6, 18, 0.62), 0 4px 14px rgba(2, 6, 18, 0.42);
   --glass: rgba(18, 26, 45, 0.78);
   --glass-strong: rgba(24, 35, 56, 0.9);
   --glass-line: rgba(105, 155, 255, 0.22);
@@ -215,7 +233,7 @@
   --sidebar-border: var(--border);
   --composer-bg: var(--surface);
   --composer-border: var(--border);
-  --profile-menu-bg: var(--surface);
+  --profile-menu-bg: var(--surface-popover);
   --color-danger: var(--danger);
 }
 
@@ -228,6 +246,8 @@
   --surface: #ffffff;
   --surface-subtle: #eef2f9;
   --surface-hover: #e2e9f6;
+  --surface-elevated: #ffffff;
+  --surface-popover: #ffffff;
 
   --foreground: #0b1020;
   --foreground-muted: #3f4d68;
@@ -264,6 +284,8 @@
   --shadow-sm: 0 4px 12px rgba(11, 16, 32, 0.055);
   --shadow:
     0 16px 40px rgba(11, 16, 32, 0.09), 0 2px 8px rgba(11, 16, 32, 0.04);
+  --shadow-lg:
+    0 18px 42px rgba(11, 16, 32, 0.16), 0 4px 12px rgba(11, 16, 32, 0.08);
   --glass: rgba(255, 255, 255, 0.8);
   --glass-strong: rgba(255, 255, 255, 0.94);
   --glass-line: rgba(255, 255, 255, 0.9);
@@ -273,6 +295,36 @@
   --canvas-glow: rgba(105, 155, 255, 0.18);
   --canvas-edge: rgba(167, 139, 250, 0.14);
   --canvas-line: rgba(29, 78, 216, 0.035);
+}
+
+/* Shared opaque surface for FloatingPortal popovers and menus */
+.floating-portal-surface {
+  background: var(--surface-popover);
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+/* User density & reading scale preferences */
+[data-density="compact"] {
+  --density-card-pad: 12px;
+  --density-row-pad: 6px;
+}
+
+[data-reading-size="sm"] {
+  --reading-font-size: 13.5px;
+  --reading-line-height: 1.55;
+}
+
+[data-reading-size="md"] {
+  --reading-font-size: 14.5px;
+  --reading-line-height: 1.65;
+}
+
+[data-reading-size="lg"] {
+  --reading-font-size: 16.25px;
+  --reading-line-height: 1.75;
 }
 
 @media (prefers-reduced-transparency: reduce),

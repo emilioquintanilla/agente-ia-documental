@@ -1,6 +1,5 @@
-import type { PageProps } from "@/app/router/useAppRouter.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
-import { appRoutes } from "@/app/router/routes.ts";
+import type { PageProps } from "@/app/router/useAppRouter.ts";
 import {
   deleteGroqCredentials,
   getActiveAIProvider,
@@ -15,12 +14,9 @@ import {
 import { DocumentParserPanel } from "@/features/settings-ai/ui/DocumentParserPanel.tsx";
 import { OllamaConfigPanel } from "@/features/settings-ai/ui/OllamaConfigPanel.tsx";
 import { Button } from "@/shared/components/Button/Button.tsx";
-import { PageHeader } from "@/shared/components/PageHeader/PageHeader.tsx";
 import { PageState } from "@/shared/components/PageState.tsx";
-import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
-import { AppShell } from "@/shared/layouts/AppShell.tsx";
 import { toError } from "@/shared/lib/errors.ts";
-import { Sidebar } from "@/widgets/Sidebar/Sidebar.tsx";
+import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
 import { Cpu, KeyRound, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import "./SettingsAIPage.css";
@@ -33,8 +29,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export function SettingsAIPage({ onNavigate }: PageProps) {
-  const { authClient, currentUser, logout } = useAuthContext();
-  const [sidebarOpen, setSidebarOpen] = useSidebarState();
+  const { authClient } = useAuthContext();
   const [settings, setSettings] = useState<GroqSettings | null>(null);
   const [activeProvider, setActiveProvider] = useState<"groq" | "ollama">(
     "groq",
@@ -209,7 +204,7 @@ export function SettingsAIPage({ onNavigate }: PageProps) {
       setAvailableModels([]);
       applySettings(updated);
       setNotice(
-        "Clave revocada. El chat volverá a .env o modo degradado; los embeddings locales siguen operativos.",
+        "Clave revocada. El chat utilizará la configuración de respaldo del servidor; la indexación local sigue operativa.",
       );
     } catch (caught) {
       setError(toError(caught).message || "No se pudo revocar la clave.");
@@ -219,305 +214,281 @@ export function SettingsAIPage({ onNavigate }: PageProps) {
   }
 
   return (
-    <AppShell
-      sidebarOpen={sidebarOpen}
-      onSidebarChange={setSidebarOpen}
-      pageTitle="Configuración IA"
+    <SettingsCenterLayout
+      activeSection="ai"
+      title="Motor IA y conversión"
+      subtitle="Administra el proveedor de generación de respuestas (Groq u Ollama local) y el nivel de conversión documental local."
       onNavigate={onNavigate}
-      sidebar={
-        <Sidebar
-          collapsed={!sidebarOpen}
-          activeRoute={appRoutes.settingsAi}
-          onClose={() => setSidebarOpen(false)}
-          onOpen={() => setSidebarOpen(true)}
-          onLogout={logout}
-          onNavigate={onNavigate}
-          user={currentUser}
-        />
-      }
     >
-      <main
-        id="main-content"
-        tabIndex={-1}
-        className="settings-ai-page blandskron-screen"
-      >
-        <PageHeader
-          eyebrow="KronDocs · Motor IA"
-          title="Configuración de IA"
-          description="Elige entre Groq en la nube u Ollama local sin editar archivos ni reiniciar servicios."
-          icon={<Cpu size={20} />}
-          badges={
-            settings && activeProvider === "groq" ? (
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div>
+            <h2>Proveedor activo de generación</h2>
+            <p>
+              Cambia entre Groq en la nube u Ollama local sin reiniciar el
+              servicio.
+            </p>
+          </div>
+          <div className="ui-toolbar-row">
+            {settings && activeProvider === "groq" && (
               <span
                 className={`settings-ai-badge status-${settings.status}`}
                 role="status"
               >
                 {STATUS_LABELS[settings.status] || settings.status}
               </span>
-            ) : undefined
-          }
-          actions={
-            <div className="ui-toolbar-row">
-              <Button
-                type="button"
-                variant={activeProvider === "groq" ? "primary" : "secondary"}
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  setError(null);
-                  void setActiveAIProvider(authClient, "groq")
-                    .then((res) => {
-                      setActiveProvider(res.active_provider);
-                      setNotice("Proveedor activo cambiado a Groq.");
-                    })
-                    .catch((caught) => setError(toError(caught).message))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                Groq (Nube)
-              </Button>
-              <Button
-                type="button"
-                variant={activeProvider === "ollama" ? "primary" : "secondary"}
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  setError(null);
-                  void setActiveAIProvider(authClient, "ollama")
-                    .then((res) => {
-                      setActiveProvider(res.active_provider);
-                      setNotice(
-                        "Proveedor activo cambiado a Ollama local (sin envío a terceros).",
-                      );
-                    })
-                    .catch((caught) => setError(toError(caught).message))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                Ollama (Local)
-              </Button>
-            </div>
-          }
+            )}
+            <Button
+              type="button"
+              variant={activeProvider === "groq" ? "primary" : "secondary"}
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError(null);
+                void setActiveAIProvider(authClient, "groq")
+                  .then((res) => {
+                    setActiveProvider(res.active_provider);
+                    setNotice("Proveedor activo cambiado a Groq.");
+                  })
+                  .catch((caught) => setError(toError(caught).message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Groq (Nube)
+            </Button>
+            <Button
+              type="button"
+              variant={activeProvider === "ollama" ? "primary" : "secondary"}
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError(null);
+                void setActiveAIProvider(authClient, "ollama")
+                  .then((res) => {
+                    setActiveProvider(res.active_provider);
+                    setNotice(
+                      "Proveedor activo cambiado a Ollama local (sin envío a terceros).",
+                    );
+                  })
+                  .catch((caught) => setError(toError(caught).message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Ollama (Local)
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {loading && <PageState title="Cargando configuración de IA…" loading />}
+
+      {!loading && error && (
+        <div className="settings-ai-alert settings-ai-alert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {!loading && notice && (
+        <div className="settings-ai-alert settings-ai-alert-ok" role="status">
+          {notice}
+        </div>
+      )}
+
+      {!loading && activeProvider === "ollama" && (
+        <OllamaConfigPanel
+          authClient={authClient}
+          onNotice={setNotice}
+          onError={setError}
         />
+      )}
 
-        {loading && <PageState title="Cargando configuración de IA…" loading />}
-
-        {!loading && error && (
-          <div
-            className="settings-ai-alert settings-ai-alert-error"
-            role="alert"
+      {!loading && activeProvider === "groq" && settings && (
+        <div className="settings-ai-grid">
+          <section
+            className="settings-ai-card"
+            aria-labelledby="groq-credentials-heading"
           >
-            {error}
-          </div>
-        )}
-        {!loading && notice && (
-          <div className="settings-ai-alert settings-ai-alert-ok" role="status">
-            {notice}
-          </div>
-        )}
+            <div className="settings-ai-card-title">
+              <KeyRound size={18} aria-hidden="true" />
+              <h2 id="groq-credentials-heading">Proveedor Groq (Generación)</h2>
+            </div>
 
-        {!loading && activeProvider === "ollama" && (
-          <OllamaConfigPanel
-            authClient={authClient}
-            onNotice={setNotice}
-            onError={setError}
-          />
-        )}
+            {!settings.encryption_ready && (
+              <p className="settings-ai-hint">
+                El almacenamiento cifrado de credenciales aún no está activado
+                en este servidor. Solicita al administrador de infraestructura
+                habilitar el cifrado de secretos para guardar claves desde esta
+                pantalla.
+              </p>
+            )}
 
-        {!loading && activeProvider === "groq" && settings && (
-          <div className="settings-ai-grid">
-            <section
-              className="settings-ai-card"
-              aria-labelledby="groq-credentials-heading"
-            >
-              <div className="settings-ai-card-title">
-                <KeyRound size={18} aria-hidden="true" />
-                <h2 id="groq-credentials-heading">
-                  Proveedor Groq (Generación)
-                </h2>
-              </div>
-
-              {!settings.encryption_ready && (
-                <p className="settings-ai-hint">
-                  Define <code>SECRETS_ENCRYPTION_KEY</code> en el entorno del
-                  servidor para habilitar el guardado cifrado.
-                </p>
+            <p className="settings-ai-meta">
+              Huella actual:{" "}
+              <strong>
+                {settings.key_fingerprint
+                  ? `•••• ${settings.key_fingerprint}`
+                  : "Sin clave guardada"}
+              </strong>
+              {settings.last_check?.at && (
+                <>
+                  {" "}
+                  · Última verificación:{" "}
+                  <span>{settings.last_check.result}</span>
+                </>
               )}
+            </p>
 
-              <p className="settings-ai-meta">
-                Huella actual:{" "}
-                <strong>
-                  {settings.key_fingerprint
-                    ? `•••• ${settings.key_fingerprint}`
-                    : "Sin clave guardada"}
-                </strong>
-                {settings.last_check?.at && (
-                  <>
-                    {" "}
-                    · Última verificación:{" "}
-                    <span>{settings.last_check.result}</span>
-                  </>
-                )}
-              </p>
-
-              <form
-                onSubmit={handleSaveCredentials}
-                className="settings-ai-form"
-              >
-                <label htmlFor="groq-api-key-input">Clave API de Groq</label>
-                <input
-                  id="groq-api-key-input"
-                  type="password"
-                  autoComplete="new-password"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  placeholder={
-                    settings.configured
-                      ? "•••••••• (escribir para reemplazar)"
-                      : "gsk_..."
-                  }
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  disabled={busy}
-                />
-                <div className="settings-ai-actions">
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={busy || !settings.encryption_ready}
-                  >
-                    Guardar clave
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={handleTestConnection}
-                    disabled={busy || !settings.configured}
-                  >
-                    <RefreshCw size={15} aria-hidden="true" />
-                    Probar conexión
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="danger"
-                    onClick={handleRevoke}
-                    disabled={busy || !settings.configured}
-                  >
-                    <Trash2 size={15} aria-hidden="true" />
-                    Revocar clave
-                  </Button>
-                </div>
-              </form>
-            </section>
-
-            <section
-              className="settings-ai-card"
-              aria-labelledby="groq-model-heading"
-            >
-              <div className="settings-ai-card-title">
-                <ShieldCheck size={18} aria-hidden="true" />
-                <h2 id="groq-model-heading">Modelo y parámetros</h2>
+            <form onSubmit={handleSaveCredentials} className="settings-ai-form">
+              <label htmlFor="groq-api-key-input">Clave API de Groq</label>
+              <input
+                id="groq-api-key-input"
+                type="password"
+                autoComplete="new-password"
+                autoCapitalize="off"
+                spellCheck={false}
+                placeholder={
+                  settings.configured
+                    ? "•••••••• (escribir para reemplazar)"
+                    : "gsk_..."
+                }
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                disabled={busy}
+              />
+              <div className="settings-ai-actions">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={busy || !settings.encryption_ready}
+                >
+                  Guardar clave
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleTestConnection}
+                  disabled={busy || !settings.configured}
+                >
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Probar conexión
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={handleRevoke}
+                  disabled={busy || !settings.configured}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  Revocar clave
+                </Button>
               </div>
+            </form>
+          </section>
 
-              <form onSubmit={handleSaveParams} className="settings-ai-form">
-                <label htmlFor="groq-model-input">Modelo de chat</label>
-                <input
-                  id="groq-model-input"
-                  list="groq-available-models"
-                  value={modelInput}
-                  onChange={(e) => setModelInput(e.target.value)}
-                  disabled={busy}
-                />
-                <datalist id="groq-available-models">
-                  {availableModels.map((modelId) => (
-                    <option key={modelId} value={modelId} />
-                  ))}
-                </datalist>
+          <section
+            className="settings-ai-card"
+            aria-labelledby="groq-model-heading"
+          >
+            <div className="settings-ai-card-title">
+              <ShieldCheck size={18} aria-hidden="true" />
+              <h2 id="groq-model-heading">Modelo y parámetros</h2>
+            </div>
 
-                <details className="settings-ai-advanced">
-                  <summary>Parámetros avanzados</summary>
-                  <div className="settings-ai-advanced-fields">
-                    <label htmlFor="groq-max-tokens">
-                      Máximo de tokens
-                      <input
-                        id="groq-max-tokens"
-                        type="number"
-                        min={64}
-                        max={8192}
-                        value={maxTokens}
-                        onChange={(e) => setMaxTokens(Number(e.target.value))}
-                        disabled={busy}
-                      />
-                    </label>
-                    <label htmlFor="groq-temperature">
-                      Temperatura
-                      <input
-                        id="groq-temperature"
-                        type="number"
-                        min={0}
-                        max={1.5}
-                        step={0.1}
-                        value={temperature}
-                        onChange={(e) => setTemperature(Number(e.target.value))}
-                        disabled={busy}
-                      />
-                    </label>
-                    <label htmlFor="groq-timeout">
-                      Timeout (segundos)
-                      <input
-                        id="groq-timeout"
-                        type="number"
-                        min={5}
-                        max={180}
-                        value={timeoutSeconds}
-                        onChange={(e) =>
-                          setTimeoutSeconds(Number(e.target.value))
-                        }
-                        disabled={busy}
-                      />
-                    </label>
-                  </div>
-                </details>
+            <form onSubmit={handleSaveParams} className="settings-ai-form">
+              <label htmlFor="groq-model-input">Modelo de chat</label>
+              <input
+                id="groq-model-input"
+                list="groq-available-models"
+                value={modelInput}
+                onChange={(e) => setModelInput(e.target.value)}
+                disabled={busy}
+              />
+              <datalist id="groq-available-models">
+                {availableModels.map((modelId) => (
+                  <option key={modelId} value={modelId} />
+                ))}
+              </datalist>
 
-                <div className="settings-ai-actions">
-                  <Button type="submit" variant="primary" disabled={busy}>
-                    Guardar parámetros
-                  </Button>
+              <details className="settings-ai-advanced">
+                <summary>Parámetros avanzados</summary>
+                <div className="settings-ai-advanced-fields">
+                  <label htmlFor="groq-max-tokens">
+                    Máximo de tokens
+                    <input
+                      id="groq-max-tokens"
+                      type="number"
+                      min={64}
+                      max={8192}
+                      value={maxTokens}
+                      onChange={(e) => setMaxTokens(Number(e.target.value))}
+                      disabled={busy}
+                    />
+                  </label>
+                  <label htmlFor="groq-temperature">
+                    Temperatura
+                    <input
+                      id="groq-temperature"
+                      type="number"
+                      min={0}
+                      max={1.5}
+                      step={0.1}
+                      value={temperature}
+                      onChange={(e) => setTemperature(Number(e.target.value))}
+                      disabled={busy}
+                    />
+                  </label>
+                  <label htmlFor="groq-timeout">
+                    Tiempo de espera (segundos)
+                    <input
+                      id="groq-timeout"
+                      type="number"
+                      min={5}
+                      max={180}
+                      value={timeoutSeconds}
+                      onChange={(e) =>
+                        setTimeoutSeconds(Number(e.target.value))
+                      }
+                      disabled={busy}
+                    />
+                  </label>
                 </div>
-              </form>
-            </section>
+              </details>
 
-            <section
-              className="settings-ai-card settings-ai-local-card"
-              aria-labelledby="local-e5-heading"
-            >
-              <div className="settings-ai-card-title">
-                <Cpu size={18} aria-hidden="true" />
-                <h2 id="local-e5-heading">
-                  Vectorización e indexación (local)
-                </h2>
+              <div className="settings-ai-actions">
+                <Button type="submit" variant="primary" disabled={busy}>
+                  Guardar parámetros
+                </Button>
               </div>
-              <p>
-                Los embeddings se calculan localmente en CPU con{" "}
-                <code>intfloat/multilingual-e5-small</code> (384 dimensiones,
-                sin coste de API).
-              </p>
-              <p className="settings-ai-meta">
-                Revocar o modificar la clave de Groq no interrumpe la carga,
-                indexación, búsqueda ni biblioteca documental.
-              </p>
-            </section>
-          </div>
-        )}
+            </form>
+          </section>
 
-        {!loading && (
-          <DocumentParserPanel
-            authClient={authClient}
-            onNotice={setNotice}
-            onError={setError}
-          />
-        )}
-      </main>
-    </AppShell>
+          <section
+            className="settings-ai-card settings-ai-local-card"
+            aria-labelledby="local-e5-heading"
+          >
+            <div className="settings-ai-card-title">
+              <Cpu size={18} aria-hidden="true" />
+              <h2 id="local-e5-heading">Vectorización e indexación (local)</h2>
+            </div>
+            <p>
+              La indexación semántica se ejecuta localmente en tu servidor sin
+              costos de API externos ni envío de documentos originales.
+            </p>
+            <p className="settings-ai-meta">
+              Revocar o modificar la clave del proveedor de generación no
+              interrumpe la carga, indexación, búsqueda ni biblioteca
+              documental.
+            </p>
+          </section>
+        </div>
+      )}
+
+      {!loading && (
+        <DocumentParserPanel
+          authClient={authClient}
+          onNotice={setNotice}
+          onError={setError}
+        />
+      )}
+    </SettingsCenterLayout>
   );
 }

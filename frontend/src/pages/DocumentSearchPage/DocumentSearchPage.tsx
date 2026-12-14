@@ -91,6 +91,7 @@ import {
 } from "@/features/transfers/document-transfer-flows.ts";
 import { useTransfers } from "@/features/transfers/hooks/useTransfers.ts";
 import { ConfirmModal } from "@/shared/components/ConfirmModal/ConfirmModal.tsx";
+import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { TransferModal } from "@/shared/components/TransferModal/TransferModal.tsx";
 import { TransferWarning } from "@/shared/components/TransferModal/TransferWarning.tsx";
@@ -215,7 +216,6 @@ export function DocumentSearchPage({
     error: "",
     saving: false,
   });
-  const addMenuRef = useRef<HTMLDivElement>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const drive = useDriveConnection(googleDriveImportClient, profileSessionKey);
@@ -233,31 +233,6 @@ export function DocumentSearchPage({
     setSelectedDriveFiles([]);
     setDriveFileIds("");
   }, [googleDriveImportClient, driveConnection.providerAccountId]);
-
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    function onOutsideClick(event: MouseEvent) {
-      if (
-        addMenuRef.current &&
-        !addMenuRef.current.contains(event.target as Node) &&
-        !addTriggerRef.current?.contains(event.target as Node)
-      ) {
-        setAddMenuOpen(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setAddMenuOpen(false);
-        addTriggerRef.current?.focus();
-      }
-    }
-    window.addEventListener("mousedown", onOutsideClick);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onOutsideClick);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [addMenuOpen]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const capabilities = useUiCapabilities();
@@ -801,71 +776,72 @@ export function DocumentSearchPage({
                   </span>
                   <ChevronDown size={14} aria-hidden="true" />
                 </button>
-                {addMenuOpen && (
-                  <div
-                    ref={addMenuRef}
-                    className="library-add-menu"
-                    role="menu"
-                    aria-label="Opciones para agregar documentos"
+                <FloatingPortal
+                  open={addMenuOpen}
+                  anchorRef={addTriggerRef}
+                  onClose={() => setAddMenuOpen(false)}
+                  placement="bottom-end"
+                  role="menu"
+                  ariaLabel="Opciones para agregar documentos"
+                  className="library-add-menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="library-add-menu-item"
+                    disabled={!canUploadDocuments || Boolean(uploadStatus)}
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      handleTriggerUpload();
+                    }}
                   >
+                    <Upload size={16} aria-hidden="true" />
+                    <span>
+                      <strong>Subir archivo</strong>
+                      <small>
+                        PDF, Word, Excel, PowerPoint, Markdown o TXT
+                      </small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="library-add-menu-item"
+                    disabled={!canUploadDocuments}
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setBatchModalOpen(true);
+                    }}
+                  >
+                    <FileArchive size={16} aria-hidden="true" />
+                    <span>
+                      <strong>Importar colección (Markdown / ZIP)</strong>
+                      <small>
+                        Sube varios archivos o un paquete comprimido
+                      </small>
+                    </span>
+                  </button>
+                  {canUseIntegrations && (
                     <button
                       type="button"
                       role="menuitem"
                       className="library-add-menu-item"
-                      disabled={!canUploadDocuments || Boolean(uploadStatus)}
+                      disabled={drive.busy}
                       onClick={() => {
                         setAddMenuOpen(false);
-                        handleTriggerUpload();
+                        handleOpenDriveModal();
                       }}
                     >
-                      <Upload size={16} aria-hidden="true" />
+                      <Cloud size={16} aria-hidden="true" />
                       <span>
-                        <strong>Subir archivo</strong>
+                        <strong>Importar desde Google Drive</strong>
                         <small>
-                          PDF, Word, Excel, PowerPoint, Markdown o TXT
+                          Trae documentos desde tu cuenta de Google conectada
                         </small>
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="library-add-menu-item"
-                      disabled={!canUploadDocuments}
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        setBatchModalOpen(true);
-                      }}
-                    >
-                      <FileArchive size={16} aria-hidden="true" />
-                      <span>
-                        <strong>Importar colección (Markdown / ZIP)</strong>
-                        <small>
-                          Sube varios archivos o un paquete comprimido
-                        </small>
-                      </span>
-                    </button>
-                    {canUseIntegrations && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="library-add-menu-item"
-                        disabled={drive.busy}
-                        onClick={() => {
-                          setAddMenuOpen(false);
-                          handleOpenDriveModal();
-                        }}
-                      >
-                        <Cloud size={16} aria-hidden="true" />
-                        <span>
-                          <strong>Importar desde Google Drive</strong>
-                          <small>
-                            Trae documentos desde tu cuenta de Google conectada
-                          </small>
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )}
+                  )}
+                </FloatingPortal>
               </div>
             </div>
           </div>
