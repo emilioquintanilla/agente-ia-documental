@@ -6,10 +6,13 @@ import { appRoutes } from "@/app/router/routes.ts";
 import type { Navigate } from "@/app/router/useAppRouter.ts";
 import { usePrivateAvatar } from "@/features/profile/hooks/usePrivateAvatar.ts";
 import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
+import { useMediaQuery } from "@/shared/hooks/useMediaQuery.ts";
+import { resolveUserDisplayIdentity } from "@/shared/utils/userDisplayName.ts";
 import {
   ArrowLeft,
   BookOpenCheck,
   Building2,
+  ChevronUp,
   Cpu,
   Database,
   Eye,
@@ -95,10 +98,12 @@ export function SettingsCenterLayout({
   const capabilities = useUiCapabilities();
   const { branding } = useUiPreferences();
   const avatar = usePrivateAvatar(profileClient, profile?.profile_picture_url);
+  const isMobileSettings = useMediaQuery("(max-width: 900px)");
   const [searchQuery, setSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
+  const inlineAccountMenuRef = useRef<HTMLDivElement>(null);
 
   const isAdminOnlySection =
     activeSection === "organization" ||
@@ -329,12 +334,14 @@ export function SettingsCenterLayout({
       .filter((group) => group.items.length > 0);
   }, [groups, searchQuery]);
 
-  const displayName =
-    (typeof profile?.additional_info?.full_name === "string" &&
-      profile.additional_info.full_name.trim()) ||
-    currentUser?.displayName ||
-    currentUser?.username ||
-    "Usuario";
+  const {
+    shortName: displayName,
+    fullName,
+    initials,
+  } = useMemo(
+    () => resolveUserDisplayIdentity(currentUser, profile),
+    [currentUser, profile],
+  );
   const emailLabel = profile?.email || currentUser?.email || "Sin correo";
   const activeTenantName =
     branding.workspaceName.trim() ||
@@ -342,13 +349,17 @@ export function SettingsCenterLayout({
       (membership) => membership.tenant_id === currentUser.activeTenantId,
     )?.tenant_name ||
     "Espacio principal";
-  const initials = displayName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
+
+  useEffect(() => {
+    if (isMobileSettings && accountMenuOpen) {
+      requestAnimationFrame(() => {
+        inlineAccountMenuRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      });
+    }
+  }, [isMobileSettings, accountMenuOpen]);
 
   function handleSelectSection(route: string) {
     setMobileMenuOpen(false);
@@ -360,6 +371,96 @@ export function SettingsCenterLayout({
   }
 
   if (!hasAccessToSection) return null;
+
+  const accountMenuContent = (
+    <>
+      <div className="profile-menu-header">
+        <div className="profile-menu-identity">
+          <strong title={fullName}>{displayName}</strong>
+          <span title={emailLabel}>{emailLabel}</span>
+          <span className="profile-menu-tenant">
+            <Building2 size={11} aria-hidden="true" />
+            <span>{activeTenantName}</span>
+          </span>
+        </div>
+        <span
+          className={`role-badge role-badge--${capabilities.effectiveRoleLabel.toLowerCase()}`}
+        >
+          {capabilities.effectiveRoleLabel}
+        </span>
+      </div>
+
+      <div className="profile-menu-section">
+        <span className="profile-menu-section-label">Apariencia</span>
+        <div
+          className="profile-theme-group"
+          role="group"
+          aria-label="Tema de apariencia"
+        >
+          {(
+            [
+              { id: "dark", label: "Oscuro", icon: Moon },
+              { id: "light", label: "Claro", icon: Sun },
+              { id: "system", label: "Sistema", icon: Monitor },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={`profile-theme-option ${preference === option.id ? "active" : ""}`.trim()}
+              aria-pressed={preference === option.id}
+              onClick={() => setPreference(option.id)}
+            >
+              <option.icon size={13} aria-hidden="true" />
+              <span>{option.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {capabilities.canSimulateUserView && (
+        <>
+          <div className="profile-menu-divider" />
+          <button
+            type="button"
+            className={`profile-menu-item ${capabilities.simulatingUserView ? "is-active-toggle" : ""}`.trim()}
+            aria-pressed={capabilities.simulatingUserView}
+            onClick={() => {
+              capabilities.toggleSimulatingUserView();
+              setAccountMenuOpen(false);
+              if (isMobileSettings) setMobileMenuOpen(false);
+            }}
+          >
+            {capabilities.simulatingUserView ? (
+              <EyeOff size={15} aria-hidden="true" />
+            ) : (
+              <Eye size={15} aria-hidden="true" />
+            )}
+            <span>
+              {capabilities.simulatingUserView
+                ? "Volver a vista administrador"
+                : "Simular vista de usuario"}
+            </span>
+          </button>
+        </>
+      )}
+
+      <div className="profile-menu-divider" />
+
+      <button
+        type="button"
+        className="profile-menu-item danger"
+        onClick={() => {
+          setAccountMenuOpen(false);
+          if (isMobileSettings) setMobileMenuOpen(false);
+          logout();
+        }}
+      >
+        <LogOut size={15} aria-hidden="true" />
+        <span>Cerrar sesión</span>
+      </button>
+    </>
+  );
 
   const navContent = (
     <>
@@ -429,7 +530,29 @@ export function SettingsCenterLayout({
         )}
       </nav>
 
-      <div className="settings-nav-footer">
+      <div
+        className="settings-nav-footer"
+        onKeyDown={(event) => {
+          if (isMobileSettings && accountMenuOpen && event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setAccountMenuOpen(false);
+            accountTriggerRef.current?.focus();
+          }
+        }}
+      >
+        {isMobileSettings && accountMenuOpen && (
+          <div
+            ref={inlineAccountMenuRef}
+            id="settings-account-actions"
+            role="region"
+            aria-label="Acciones de cuenta"
+            className="sidebar-profile-menu sidebar-profile-menu--inline"
+          >
+            {accountMenuContent}
+          </div>
+        )}
+
         <button
           ref={accountTriggerRef}
           type="button"
@@ -437,7 +560,7 @@ export function SettingsCenterLayout({
           aria-expanded={accountMenuOpen}
           aria-controls="settings-account-actions"
           onClick={() => setAccountMenuOpen((current) => !current)}
-          title={`${displayName} · ${capabilities.effectiveRoleLabel}`}
+          title={`${fullName} · ${capabilities.effectiveRoleLabel}`}
         >
           {avatar.src ? (
             <div
@@ -462,104 +585,31 @@ export function SettingsCenterLayout({
               {capabilities.effectiveRoleLabel}
             </span>
           </div>
+          {isMobileSettings && (
+            <ChevronUp
+              size={15}
+              className={`sidebar-account-chevron ${accountMenuOpen ? "is-open" : ""}`.trim()}
+              aria-hidden="true"
+            />
+          )}
         </button>
 
-        <FloatingPortal
-          open={accountMenuOpen}
-          anchorRef={accountTriggerRef}
-          onClose={() => setAccountMenuOpen(false)}
-          placement="top-start"
-          offset={10}
-          id="settings-account-actions"
-          role="dialog"
-          ariaLabel="Acciones de cuenta"
-          zIndexLayer="popover"
-          className="sidebar-profile-menu"
-        >
-          <div className="profile-menu-header">
-            <div className="profile-menu-identity">
-              <strong>{displayName}</strong>
-              <span>{emailLabel}</span>
-              <span className="profile-menu-tenant">
-                <Building2 size={11} aria-hidden="true" />
-                <span>{activeTenantName}</span>
-              </span>
-            </div>
-            <span
-              className={`role-badge role-badge--${capabilities.effectiveRoleLabel.toLowerCase()}`}
-            >
-              {capabilities.effectiveRoleLabel}
-            </span>
-          </div>
-
-          <div className="profile-menu-section">
-            <span className="profile-menu-section-label">Apariencia</span>
-            <div
-              className="profile-theme-group"
-              role="group"
-              aria-label="Tema de apariencia"
-            >
-              {(
-                [
-                  { id: "dark", label: "Oscuro", icon: Moon },
-                  { id: "light", label: "Claro", icon: Sun },
-                  { id: "system", label: "Sistema", icon: Monitor },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  className={`profile-theme-option ${preference === option.id ? "active" : ""}`.trim()}
-                  aria-pressed={preference === option.id}
-                  onClick={() => setPreference(option.id)}
-                >
-                  <option.icon size={13} aria-hidden="true" />
-                  <span>{option.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {capabilities.canSimulateUserView && (
-            <>
-              <div className="profile-menu-divider" />
-              <button
-                type="button"
-                className={`profile-menu-item ${capabilities.simulatingUserView ? "is-active-toggle" : ""}`.trim()}
-                aria-pressed={capabilities.simulatingUserView}
-                onClick={() => {
-                  capabilities.toggleSimulatingUserView();
-                  setAccountMenuOpen(false);
-                }}
-              >
-                {capabilities.simulatingUserView ? (
-                  <EyeOff size={15} aria-hidden="true" />
-                ) : (
-                  <Eye size={15} aria-hidden="true" />
-                )}
-                <span>
-                  {capabilities.simulatingUserView
-                    ? "Volver a vista administrador"
-                    : "Simular vista de usuario"}
-                </span>
-              </button>
-            </>
-          )}
-
-          <div className="profile-menu-divider" />
-
-          <button
-            type="button"
-            className="profile-menu-item danger"
-            onClick={() => {
-              setAccountMenuOpen(false);
-              logout();
-            }}
+        {!isMobileSettings && (
+          <FloatingPortal
+            open={accountMenuOpen}
+            anchorRef={accountTriggerRef}
+            onClose={() => setAccountMenuOpen(false)}
+            placement="top-start"
+            offset={10}
+            id="settings-account-actions"
+            role="dialog"
+            ariaLabel="Acciones de cuenta"
+            zIndexLayer="popover"
+            className="sidebar-profile-menu"
           >
-            <LogOut size={15} aria-hidden="true" />
-            <span>Cerrar sesión</span>
-          </button>
-        </FloatingPortal>
+            {accountMenuContent}
+          </FloatingPortal>
+        )}
       </div>
     </>
   );

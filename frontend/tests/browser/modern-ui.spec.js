@@ -341,6 +341,52 @@ for (const width of [320, 390])
     expect(errors).toEqual([]);
   });
 
+test("mobile drawer profile menu opens inline at 390px and navigates cleanly to Ajustes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = await prepare(page, { theme: "dark" });
+  await page.goto("/documents");
+  await expect(
+    page.getByRole("heading", { name: sampleDocument.filename }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Abrir navegación", exact: true }).click();
+  const drawer = page.getByRole("dialog", {
+    name: "Navegación principal",
+    exact: true,
+  });
+  await expect(drawer).toBeVisible();
+
+  const accountTrigger = drawer.locator(".sidebar-account");
+  await accountTrigger.click();
+  await expect(accountTrigger).toHaveAttribute("aria-expanded", "true");
+
+  const profilePanel = drawer.getByRole("region", {
+    name: "Menú de cuenta y preferencias",
+  });
+  await expect(profilePanel).toBeVisible();
+  await expect(
+    profilePanel.getByRole("button", { name: "Ajustes", exact: true }),
+  ).toBeVisible();
+  await expect(
+    profilePanel.getByRole("button", { name: "Cerrar sesión", exact: true }),
+  ).toBeVisible();
+
+  await checkAccessibility(page);
+
+  await profilePanel.getByRole("button", { name: "Ajustes", exact: true }).click();
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect(drawer).not.toBeVisible();
+  await expect(page.getByLabel("Nombre Completo")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test("a failed page chunk offers recovery without exposing technical errors", async ({
   page,
 }) => {
