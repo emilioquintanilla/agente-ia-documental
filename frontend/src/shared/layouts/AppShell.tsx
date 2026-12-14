@@ -52,7 +52,11 @@ export function AppShell({
       </a>
       {mobile ? (
         <>
-          <div className="mobile-topbar">
+          <div
+            className="mobile-topbar"
+            role="region"
+            aria-label="Barra superior móvil"
+          >
             <IconButton
               className="workspace-menu"
               aria-label="Abrir navegación"

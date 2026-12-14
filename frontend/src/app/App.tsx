@@ -188,7 +188,11 @@ function AuthenticatedApp({
             </button>
           </div>
         )}
-        <div className="workspace-global-topbar">
+        <div
+          className="workspace-global-topbar"
+          role="region"
+          aria-label="Barra del espacio de trabajo"
+        >
           <div className="workspace-global-topbar-context">
             {activeTenantName ? (
               <span className="workspace-tenant-pill">{activeTenantName}</span>
