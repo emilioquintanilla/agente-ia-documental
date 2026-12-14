@@ -125,7 +125,21 @@ def test_all_lists_and_counts_use_one_document_policy(records, signing_key, acto
         assert {row["document_id"] for row in rows} == expected_ids - (
             {documents["nonprocessed"]} if path.startswith("/library/recent") else set())
         assert all(row["chunk_count"] == 1 for row in rows)
-        assert all(set(row) == {"document_id", "filename", "mime_type", "status", "chunk_count", "updated_at", "is_favorite"} for row in rows)
+        expected_fields = {
+            "document_id",
+            "filename",
+            "mime_type",
+            "status",
+            "chunk_count",
+            "updated_at",
+            "is_favorite",
+            "lifecycle_status",
+            "version_group_id",
+            "version_number",
+            "supersedes_document_id",
+            "version_note",
+        }
+        assert all(set(row) == expected_fields for row in rows)
     rows = client.get("/api/v1/folders", headers=headers).json()["items"]
     assert {row["folder_id"] for row in rows} == {folders["mine"], folders["empty"]}
     assert next(row["document_count"] for row in rows if row["folder_id"] == folders["mine"]) == len(expected_ids)
