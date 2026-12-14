@@ -222,6 +222,8 @@ export function SettingsAIPage({ onNavigate }: PageProps) {
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle="Configuración IA"
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}

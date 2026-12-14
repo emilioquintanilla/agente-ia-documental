@@ -1,5 +1,4 @@
 import { readJsonStorage, writeJsonStorage } from "@/shared/lib/storage.ts";
-import { createConversation } from "./conversation.factory";
 import type { Conversation } from "./types.ts";
 
 const CONVERSATIONS_STORAGE_KEY = "blandskron.conversations";
@@ -10,18 +9,19 @@ function scopedKey(scope: string) {
     : CONVERSATIONS_STORAGE_KEY;
 }
 
-export function loadConversations(scope: string) {
+export function loadConversations(scope: string): Conversation[] {
+  if (!scope) return [];
   const stored = readJsonStorage<Conversation[]>(scopedKey(scope), []);
-  return Array.isArray(stored) && stored.length
-    ? stored
-    : [createConversation()];
+  return Array.isArray(stored) ? stored.filter((item) => !item?.isDraft) : [];
 }
 
 export function saveConversations(
   conversations: Conversation[],
   scope: string,
 ) {
-  writeJsonStorage(scopedKey(scope), conversations);
+  if (!scope) return;
+  const persistable = conversations.filter((item) => !item?.isDraft);
+  writeJsonStorage(scopedKey(scope), persistable);
 }
 
 export function updateStoredConversation(

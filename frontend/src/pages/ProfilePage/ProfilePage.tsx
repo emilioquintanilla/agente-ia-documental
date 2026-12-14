@@ -252,6 +252,8 @@ function ProfileEditor({ onNavigate }: PageProps) {
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle="Mi Perfil"
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}

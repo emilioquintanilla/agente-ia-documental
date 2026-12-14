@@ -115,6 +115,8 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle="Auditoría"
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}

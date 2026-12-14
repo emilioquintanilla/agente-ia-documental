@@ -7,23 +7,24 @@ import type { TransferJournal } from "@/features/transfers/tracked-transfer.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { toError } from "@/shared/lib/errors.ts";
 import { useState } from "react";
-interface ChatOptions {
-  chatClient: MaybeClient;
-  documentClient: MaybeClient;
-  activeConversation: Conversation;
-  addMessage: (message: Message) => void;
-  setSelectedDocuments: (documents: DocumentItem[]) => void;
-  selectedFile: File | null;
-  clearSelectedFile: () => void;
-  transfers: TransferJournal;
-}
-
 import {
   createAssistantMessage,
   createUserMessage,
 } from "@/entities/message/model/message.factory";
 import { askExistingDocuments } from "@/features/chat/api/chat.api";
 import { useDocumentQuestionFlow } from "./useDocumentQuestionFlow";
+
+interface ChatOptions {
+  chatClient: MaybeClient;
+  documentClient: MaybeClient;
+  activeConversation: Conversation;
+  ensurePersistedConversation?: (seedTitle?: string) => Promise<Conversation>;
+  addMessage: (message: Message, explicitConversationId?: string) => void;
+  setSelectedDocuments: (documents: DocumentItem[]) => void;
+  selectedFile: File | null;
+  clearSelectedFile: () => void;
+  transfers: TransferJournal;
+}
 
 function assistantErrorMessage(
   error: { message?: string },
@@ -50,6 +51,7 @@ export function useChat({
   chatClient,
   documentClient,
   activeConversation,
+  ensurePersistedConversation,
   addMessage,
   setSelectedDocuments,
   selectedFile,
@@ -60,50 +62,60 @@ export function useChat({
   const [isBusy, setIsBusy] = useState(false);
   const documentQuestionFlow = useDocumentQuestionFlow({
     documentClient,
-    conversationId: activeConversation?.id,
+    conversationId: activeConversation?.isDraft
+      ? undefined
+      : activeConversation?.id,
     clearSelectedFile,
     transfers,
   });
 
-  function selectedDocumentIds(extraDocuments: DocumentItem[] = []) {
+  function selectedDocumentIds(
+    baseDocuments: DocumentItem[] = activeConversation?.selectedDocuments || [],
+    extraDocuments: DocumentItem[] = [],
+  ) {
     const ids = [
-      ...(activeConversation?.selectedDocuments || []).map(
-        (document) => document.documentId,
-      ),
+      ...baseDocuments.map((document) => document.documentId),
       ...extraDocuments.map((document) => document.documentId),
     ];
     return [...new Set(ids.filter(Boolean))];
   }
 
-  function attachDocumentsToConversation(documents: DocumentItem[]) {
+  function attachDocumentsToConversation(
+    documents: DocumentItem[],
+    baseDocuments: DocumentItem[] = activeConversation?.selectedDocuments || [],
+  ) {
     if (!documents.length || !setSelectedDocuments) return;
-    setSelectedDocuments([
-      ...(activeConversation?.selectedDocuments || []),
-      ...documents,
-    ]);
+    setSelectedDocuments([...baseDocuments, ...documents]);
   }
 
   async function askExisting(
     cleanQuestion: string,
+    sessionId: string,
+    baseDocuments: DocumentItem[],
     extraDocuments: DocumentItem[] = [],
   ) {
-    if (!activeConversation?.id) return;
+    if (!sessionId) return;
     const payload = await askExistingDocuments(chatClient, {
       question: cleanQuestion,
-      sessionId: activeConversation.id,
-      documentIds: selectedDocumentIds(extraDocuments),
+      sessionId,
+      documentIds: selectedDocumentIds(baseDocuments, extraDocuments),
     });
 
     const friendly = providerStatusMessage(payload.providerStatus);
     addMessage(
       createAssistantMessage(friendly || payload.answer, payload.sources || []),
+      sessionId,
     );
   }
 
-  async function uploadAndAsk(cleanQuestion: string) {
+  async function uploadAndAsk(
+    cleanQuestion: string,
+    sessionId: string,
+    baseDocuments: DocumentItem[],
+  ) {
     const document = await documentQuestionFlow.uploadAndWait(selectedFile!);
-    attachDocumentsToConversation([document]);
-    await askExisting(cleanQuestion, [document]);
+    attachDocumentsToConversation([document], baseDocuments);
+    await askExisting(cleanQuestion, sessionId, baseDocuments, [document]);
   }
 
   async function uploadOnly() {
@@ -112,12 +124,16 @@ export function useChat({
     setIsBusy(true);
 
     try {
+      const target = ensurePersistedConversation
+        ? await ensurePersistedConversation(selectedFile.name)
+        : activeConversation;
       const document = await documentQuestionFlow.uploadAndWait(selectedFile!);
-      attachDocumentsToConversation([document]);
+      attachDocumentsToConversation([document], target.selectedDocuments || []);
       addMessage(
         createAssistantMessage(
           `Documento procesado: ${document.filename}. Ya puedes preguntarme sobre su contenido.`,
         ),
+        target.id,
       );
     } catch (caughtError) {
       const error = toError(caughtError);
@@ -139,14 +155,19 @@ export function useChat({
       ? `${cleanQuestion}\n\nAdjunto: ${selectedFile.name}`
       : cleanQuestion;
     setQuestion("");
-    addMessage(createUserMessage(userText));
     setIsBusy(true);
 
     try {
+      const target = ensurePersistedConversation
+        ? await ensurePersistedConversation(cleanQuestion)
+        : activeConversation;
+      const baseDocs = target.selectedDocuments || [];
+      addMessage(createUserMessage(userText), target.id);
+
       if (selectedFile) {
-        await uploadAndAsk(cleanQuestion);
+        await uploadAndAsk(cleanQuestion, target.id, baseDocs);
       } else {
-        await askExisting(cleanQuestion);
+        await askExisting(cleanQuestion, target.id, baseDocs);
       }
     } catch (caughtError) {
       const error = toError(caughtError);

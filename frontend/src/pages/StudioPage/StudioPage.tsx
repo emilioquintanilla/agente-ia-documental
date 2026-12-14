@@ -249,6 +249,8 @@ export function StudioPage({ onNavigate }: PageProps) {
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle="Studio"
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}

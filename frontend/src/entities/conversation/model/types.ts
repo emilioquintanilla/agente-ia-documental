@@ -30,4 +30,5 @@ export interface Conversation {
   selectedDocuments: DocumentItem[];
   messages: Message[];
   historyBefore?: string | null;
+  isDraft?: boolean;
 }

@@ -52,6 +52,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { env } from "@/app/config/env.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
+import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import {
   MAX_CHAT_SELECTED_DOCUMENTS,
@@ -130,6 +131,13 @@ export function DocumentSearchPage({
     logout,
     storageScope,
   } = useAuthContext();
+  const sharedConversations = useConversationsContext();
+  const fallbackConversations = useConversations(
+    storageScope,
+    sharedConversations ? null : conversationClient,
+    sharedConversations ? null : documentSearchClient,
+    !sharedConversations,
+  );
   const {
     activeConversation,
     addMessage,
@@ -138,7 +146,7 @@ export function DocumentSearchPage({
     deleteConversation,
     setActiveId,
     setSelectedDocuments,
-  } = useConversations(storageScope, conversationClient, documentSearchClient);
+  } = sharedConversations || fallbackConversations;
   const search = useDocumentSearch(documentSearchClient);
   const library = useDocumentLibrary(documentLibraryClient, search.documents);
   const transfers = useTransfers(documentTransferClient);
@@ -361,21 +369,23 @@ export function DocumentSearchPage({
     const mergedIds = merged.documents.map((item) => item.documentId);
     const selection = await buildChatSelection(documentSearchClient, {
       documentIds: mergedIds,
-      sessionId: activeConversation.id,
+      sessionId: activeConversation.isDraft ? undefined : activeConversation.id,
     });
     const nextDocuments = selection.documents.length
       ? selection.documents
       : merged.documents;
 
     await setSelectedDocuments(nextDocuments);
-    const message =
-      nextDocuments.length > 1
-        ? `Documento añadido al chat: ${document.filename}. Ahora consultas ${nextDocuments.length} documentos (${nextDocuments.map((item) => item.filename).join(", ")}).`
-        : `Documento seleccionado: ${document.filename}. Ya puedes pedirme que lo analice.`;
-    if (
-      !activeConversation.messages?.some((item) => item.content === message)
-    ) {
-      addMessage({ role: "assistant", content: message, sources: [] });
+    if (!activeConversation.isDraft) {
+      const message =
+        nextDocuments.length > 1
+          ? `Documento añadido al chat: ${document.filename}. Ahora consultas ${nextDocuments.length} documentos (${nextDocuments.map((item) => item.filename).join(", ")}).`
+          : `Documento seleccionado: ${document.filename}. Ya puedes pedirme que lo analice.`;
+      if (
+        !activeConversation.messages?.some((item) => item.content === message)
+      ) {
+        addMessage({ role: "assistant", content: message, sources: [] });
+      }
     }
     onNavigate?.(appRoutes.chat);
   }
@@ -599,6 +609,8 @@ export function DocumentSearchPage({
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle="Documentos"
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}

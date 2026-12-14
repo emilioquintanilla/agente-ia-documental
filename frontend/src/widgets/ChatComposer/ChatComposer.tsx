@@ -3,8 +3,9 @@ import {
   SUPPORTED_DOCUMENT_FORMATS_LABEL,
 } from "@/features/documents/lib/supported-formats.ts";
 import { FileText, Mic, Plus, Send, Square, Trash2 } from "lucide-react";
-import type { ChangeEvent, KeyboardEvent, RefObject } from "react";
+import type { ChangeEvent, KeyboardEvent, ReactNode, RefObject } from "react";
 import { useDictation } from "./useDictation.ts";
+
 interface ComposerProps {
   fileInputRef: RefObject<HTMLInputElement | null>;
   isBusy: boolean;
@@ -15,10 +16,12 @@ interface ComposerProps {
   onSubmit: () => void;
   onUploadOnly: () => void;
   question: string;
+  scopeControl?: ReactNode;
   selectedFile: File | null;
   isStarterState?: boolean;
   onDictate: (transcript: string) => void;
 }
+
 export function ChatComposer({
   fileInputRef,
   isBusy,
@@ -29,6 +32,7 @@ export function ChatComposer({
   onSubmit,
   onUploadOnly,
   question,
+  scopeControl,
   selectedFile,
   isStarterState = false,
   onDictate,
@@ -46,6 +50,7 @@ export function ChatComposer({
   }
   return (
     <footer className={`composer ${isStarterState ? "starter-composer" : ""}`}>
+      {scopeControl}
       {selectedFile && (
         <div className="attachment-bar" role="status" aria-live="polite">
           <FileText size={16} aria-hidden="true" />

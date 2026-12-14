@@ -1,5 +1,4 @@
-export type QuickPromptIcon =
-  "summary" | "obligations" | "sources" | "steps" | "exceptions" | "compare";
+export type QuickPromptIcon = "summary" | "obligations" | "steps" | "compare";
 
 export interface QuickPromptItem {
   id: string;
@@ -10,9 +9,7 @@ export interface QuickPromptItem {
 }
 
 /**
- * Accesos rápidos por tarea mostrados en el estado inicial vacío del chat.
- * Puedes editar títulos, descripciones o consultas directamente aquí sin modificar
- * los componentes React.
+ * Cápsulas compactas de arranque rápido mostradas en el estado inicial del chat.
  */
 export const QUICK_PROMPTS: readonly QuickPromptItem[] = [
   {
@@ -30,13 +27,6 @@ export const QUICK_PROMPTS: readonly QuickPromptItem[] = [
     icon: "obligations",
   },
   {
-    id: "sources",
-    title: "Consultar con fuentes",
-    description: "Ubica un dato puntual citando documento y sección.",
-    prompt: "Busca la información relevante e indica sus fuentes.",
-    icon: "sources",
-  },
-  {
     id: "steps",
     title: "Pasos y requisitos",
     description: "Lista el procedimiento vigente y documentos exigidos.",
@@ -45,17 +35,9 @@ export const QUICK_PROMPTS: readonly QuickPromptItem[] = [
     icon: "steps",
   },
   {
-    id: "exceptions",
-    title: "Verificar excepciones",
-    description: "Detecta restricciones, exclusiones y casos de escalado.",
-    prompt:
-      "¿Qué excepciones, restricciones o riesgos se indican en la documentación vigente?",
-    icon: "exceptions",
-  },
-  {
     id: "compare",
-    title: "Comparar condiciones",
-    description: "Contrasta montos, vigencias o criterios entre archivos.",
+    title: "Comparar documentos",
+    description: "Contrasta condiciones, criterios o vigencias en una tabla.",
     prompt:
       "Compara las condiciones, montos o criterios principales entre mis documentos citando cada fuente.",
     icon: "compare",

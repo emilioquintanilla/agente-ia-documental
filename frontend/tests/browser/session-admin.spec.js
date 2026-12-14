@@ -65,7 +65,7 @@ test("a late rejection from the previous account cannot log out a new login", as
   await page.goto("/profile");
   await expect.poll(() => pending).toBe(true);
   await page.locator(".sidebar-account").click();
-  await page.getByRole("button", { name: "Cerrar sesion" }).click();
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await page.getByLabel("Usuario", { exact: true }).fill(next.username);
   await page.getByLabel("Contraseña", { exact: true }).fill("synthetic-password");
   await page.getByRole("button", { name: "Ingresar", exact: true }).click();
@@ -73,7 +73,7 @@ test("a late rejection from the previous account cannot log out a new login", as
   gate.release();
   await expect.poll(async () => page.evaluate(() => JSON.parse(localStorage.getItem("blandskron.auth"))?.user?.id)).toBe(456);
   await page.locator(".sidebar-account").click();
-  await expect(page.getByRole("button", { name: "Cerrar sesion" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cerrar sesión" })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

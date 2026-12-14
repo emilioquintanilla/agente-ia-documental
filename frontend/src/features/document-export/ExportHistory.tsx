@@ -24,7 +24,7 @@ export function ExportHistory({
       aria-labelledby={title}
       onClose={onClose}
     >
-      <h2 id={title}>Mis PDFs</h2>
+      <h2 id={title}>Exportaciones</h2>
       <button
         type="button"
         onClick={onClose}
