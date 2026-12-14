@@ -915,6 +915,26 @@
   gap: 8px;
 }
 
+@media (max-width: 767px) {
+  .documents-control-filters {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .documents-control-filters .lifecycle-filter-control,
+  .documents-control-filters .sort-control {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .documents-control-filters select {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
 .document-card-badges-row {
   display: flex;
   flex-wrap: wrap;

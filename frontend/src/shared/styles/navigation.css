@@ -48,7 +48,7 @@
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: min(var(--sidebar-width, 268px), 42vw) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0;
   padding: 0;
@@ -86,6 +86,40 @@
   border-right: 1px solid var(--border);
   min-width: 0;
   overflow: hidden;
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 20;
+  touch-action: none;
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.sidebar-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle:focus-visible::after,
+.sidebar-resize-handle.is-resizing::after {
+  background: var(--accent);
+}
+
+.sidebar-resize-handle:focus-visible {
+  outline: none;
 }
 
 .sidebar-top {
@@ -361,6 +395,7 @@
 
 .account-copy {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
@@ -375,6 +410,17 @@
   color: var(--foreground);
   font-size: 13px;
   line-height: 1.2;
+}
+
+.sidebar-account-chevron {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--foreground-muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.sidebar-account-chevron.is-open {
+  transform: rotate(180deg);
 }
 
 .role-badge {
@@ -414,6 +460,18 @@
   background: var(--surface-popover);
   box-shadow: var(--shadow-lg);
   overflow-y: auto;
+}
+
+.sidebar-profile-menu--inline {
+  width: 100%;
+  margin-bottom: 8px;
+  max-height: min(56dvh, 420px);
+  box-shadow: var(--shadow-sm);
+}
+
+.sidebar-profile-menu--inline .profile-menu-item,
+.sidebar-profile-menu--inline .profile-theme-option {
+  min-height: 44px;
 }
 
 .profile-menu-header {
@@ -842,17 +900,19 @@
 .notifications-mobile-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-popover, 1100);
+  z-index: var(--z-modal, 1200);
   background: rgba(5, 8, 18, 0.56);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 58px 12px 16px;
+  padding: max(58px, calc(12px + env(safe-area-inset-top))) 12px
+    max(16px, env(safe-area-inset-bottom));
 }
 
 .notifications-popover--mobile {
   width: 100%;
   max-width: 420px;
+  max-height: calc(100dvh - 84px);
 }
 
 .notifications-popover-header {

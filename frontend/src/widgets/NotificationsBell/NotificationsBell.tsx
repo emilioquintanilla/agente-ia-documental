@@ -2,6 +2,7 @@ import { useNotificationsContext } from "@/app/providers/NotificationsProvider.t
 import { useUiPreferences } from "@/app/providers/UiPreferencesProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
+import { useMediaQuery } from "@/shared/hooks/useMediaQuery.ts";
 import { formatDate } from "@/shared/utils/format.ts";
 import { Bell, Check, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -9,15 +10,18 @@ import { createPortal } from "react-dom";
 
 export function NotificationsBell({
   onNavigate,
+  onBeforeOpenMobile,
   variant = "sidebar",
   collapsed = false,
 }: {
   onNavigate?: (route: string) => void;
+  onBeforeOpenMobile?: () => void;
   variant?: "sidebar" | "mobile-host";
   collapsed?: boolean;
 }) {
   const notifications = useNotificationsContext();
   const { preferences } = useUiPreferences();
+  const isMobile = useMediaQuery("(max-width: 767px)");
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -55,6 +59,13 @@ export function NotificationsBell({
   const showBadge = preferences.showNotificationBadge && unreadCount > 0;
 
   function togglePopover() {
+    if (variant === "sidebar" && isMobile) {
+      onBeforeOpenMobile?.();
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent("krondocs:toggle-notifications"));
+      });
+      return;
+    }
     setOpen((current) => {
       const next = !current;
       if (next) {
