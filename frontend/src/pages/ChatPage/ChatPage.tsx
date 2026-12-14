@@ -1,5 +1,6 @@
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
+import { useUiPreferences } from "@/app/providers/UiPreferencesProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import { hasRealConversationMessages } from "@/entities/conversation/model/conversation.factory.ts";
@@ -21,6 +22,7 @@ import { ExportHistory } from "@/features/document-export/ExportHistory.tsx";
 import { useExports } from "@/features/document-export/useExports.ts";
 import { useDocumentUpload } from "@/features/documents/hooks/useDocumentUpload.ts";
 import { useTransfers } from "@/features/transfers/hooks/useTransfers.ts";
+import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
 import { TransferModal } from "@/shared/components/TransferModal/TransferModal.tsx";
 import { TransferWarning } from "@/shared/components/TransferModal/TransferWarning.tsx";
 import { useScrollToBottom } from "@/shared/hooks/useScrollToBottom.ts";
@@ -54,11 +56,12 @@ export function ChatPage({ onNavigate }: PageProps) {
     profile,
     storageScope,
   } = useAuthContext();
+  const { preferences, branding, effectiveQuickPrompts } = useUiPreferences();
   const [sidebarOpen, setSidebarOpen] = useSidebarState();
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
-  const scopeMenuRef = useRef<HTMLDivElement>(null);
+  const scopeTriggerRef = useRef<HTMLButtonElement>(null);
 
   const {
     agentCapabilities,
@@ -124,10 +127,22 @@ export function ChatPage({ onNavigate }: PageProps) {
   });
 
   const isStarterState = !hasRealConversationMessages(activeConversation);
-  const greeting = useMemo(
-    () => buildPersonalizedGreeting(currentUser, profile),
-    [currentUser, profile],
-  );
+  const greeting = useMemo(() => {
+    const base = buildPersonalizedGreeting(currentUser, profile);
+    if (!preferences.showGreetingByName) {
+      return base.split(",")[0];
+    }
+    const alias = preferences.greetingAlias.trim();
+    if (alias) {
+      return `${base.split(",")[0]}, ${alias}`;
+    }
+    return base;
+  }, [
+    currentUser,
+    profile,
+    preferences.greetingAlias,
+    preferences.showGreetingByName,
+  ]);
   const latestMessage = activeConversation?.messages?.at(-1);
   const messagesRef = useScrollToBottom({
     conversationId: activeConversation.id,
@@ -145,17 +160,6 @@ export function ChatPage({ onNavigate }: PageProps) {
     return () =>
       window.removeEventListener("blandskron:open-transfers", openTransfers);
   }, []);
-
-  useEffect(() => {
-    if (!scopeMenuOpen) return;
-    function handleOutside(event: MouseEvent) {
-      if (!scopeMenuRef.current?.contains(event.target as Node)) {
-        setScopeMenuOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [scopeMenuOpen]);
 
   async function handleNewConversation() {
     await createNewConversation();
@@ -280,14 +284,9 @@ export function ChatPage({ onNavigate }: PageProps) {
             </div>
           </>
         ) : (
-          <div
-            className="chat-scope-dropdown-wrap"
-            ref={scopeMenuRef}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setScopeMenuOpen(false);
-            }}
-          >
+          <div className="chat-scope-dropdown-wrap">
             <button
+              ref={scopeTriggerRef}
               type="button"
               className="chat-scope-pill chat-scope-pill--all chat-scope-trigger"
               aria-expanded={scopeMenuOpen}
@@ -298,43 +297,51 @@ export function ChatPage({ onNavigate }: PageProps) {
               <span>Todos los documentos vigentes</span>
               <ChevronDown size={13} aria-hidden="true" />
             </button>
-            {scopeMenuOpen && (
-              <div className="chat-scope-menu" role="menu">
+            <FloatingPortal
+              open={scopeMenuOpen}
+              anchorRef={scopeTriggerRef}
+              onClose={() => setScopeMenuOpen(false)}
+              placement="top-start"
+              offset={8}
+              role="menu"
+              ariaLabel="Alcance de búsqueda documental"
+              zIndexLayer="dropdown"
+              className="chat-scope-menu"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="chat-scope-menu-item active"
+                onClick={() => setScopeMenuOpen(false)}
+              >
+                <Layers size={14} aria-hidden="true" />
+                <span>
+                  <strong>Todos los documentos vigentes</strong>
+                  <small>
+                    Consulta automática sobre versiones activas autorizadas
+                  </small>
+                </span>
+              </button>
+              {onNavigate && (
                 <button
                   type="button"
                   role="menuitem"
-                  className="chat-scope-menu-item active"
-                  onClick={() => setScopeMenuOpen(false)}
+                  className="chat-scope-menu-item"
+                  onClick={() => {
+                    setScopeMenuOpen(false);
+                    onNavigate(appRoutes.documents);
+                  }}
                 >
-                  <Layers size={14} aria-hidden="true" />
+                  <FileSearch size={14} aria-hidden="true" />
                   <span>
-                    <strong>Todos los documentos vigentes</strong>
+                    <strong>Elegir archivos específicos…</strong>
                     <small>
-                      Consulta automática sobre versiones activas autorizadas
+                      Abre Documentos para fijar uno o varios archivos
                     </small>
                   </span>
                 </button>
-                {onNavigate && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="chat-scope-menu-item"
-                    onClick={() => {
-                      setScopeMenuOpen(false);
-                      onNavigate(appRoutes.documents);
-                    }}
-                  >
-                    <FileSearch size={14} aria-hidden="true" />
-                    <span>
-                      <strong>Elegir archivos específicos…</strong>
-                      <small>
-                        Abre Documentos para fijar uno o varios archivos
-                      </small>
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
+              )}
+            </FloatingPortal>
           </div>
         )}
       </div>
@@ -371,6 +378,7 @@ export function ChatPage({ onNavigate }: PageProps) {
       scopeControl={scopeControl}
       selectedFile={documentUpload.selectedFile}
       isStarterState={isStarterState}
+      disclaimer={branding.chatDisclaimer}
       onDictate={(transcript) =>
         chat.setQuestion((prev) => prev + (prev ? " " : "") + transcript)
       }
@@ -446,6 +454,9 @@ export function ChatPage({ onNavigate }: PageProps) {
 
         <ChatMessages
           greeting={greeting}
+          starterSubtitle={branding.workspaceSubtitle || undefined}
+          quickPrompts={effectiveQuickPrompts}
+          showStarterPills={preferences.showStarterPills}
           onPrompt={chat.setQuestion}
           conversations={conversations}
           messages={activeConversation?.messages || []}

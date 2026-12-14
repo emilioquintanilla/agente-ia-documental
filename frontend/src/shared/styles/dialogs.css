@@ -344,8 +344,8 @@ dialog button {
 
 .document-preview-markdown-pane {
   padding: 8px 4px 20px;
-  line-height: 1.65;
-  font-size: 14px;
+  line-height: var(--reading-line-height, 1.65);
+  font-size: var(--reading-font-size, 14px);
   color: var(--foreground);
 }
 

@@ -102,10 +102,10 @@ test("permissions reflect only the active tenant; invalid uploads remain local",
   await expect(page.getByRole("alert")).toContainText("imagen válido");
   await page.locator('input[type="file"]').setInputFiles({ name: "synthetic.png", mimeType: "image/png", buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
   await expect(page.getByRole("alert")).toContainText("límite"); expect(uploads).toBe(0);
-  await page.getByRole("button", { name: "Permisos y Accesos", exact: true }).click();
+  await page.getByRole("button", { name: "Mis permisos y alcance", exact: true }).click();
   const panel = page.getByRole("region", { name: "Permisos efectivos de la sesión" });
   await expect(panel).toContainText("Tenant sintético"); await expect(panel).toContainText("use_chat");
   await expect(panel).not.toContainText("TENANT_ADMIN"); await expect(panel).not.toContainText("Oculto");
-  await expect(page.getByRole("button", { name: "Permisos y Accesos", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Mis permisos y alcance", exact: true })).toHaveAttribute("aria-current", "page");
   expect(errors).toEqual([]);
 });

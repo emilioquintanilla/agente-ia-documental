@@ -2,6 +2,7 @@ import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
 import { useTheme } from "@/app/providers/ThemeProvider.tsx";
 import { useUiCapabilities } from "@/app/providers/UiCapabilitiesProvider.tsx";
+import { useUiPreferences } from "@/app/providers/UiPreferencesProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import type { Navigate } from "@/app/router/useAppRouter.ts";
 import type { AuthUser } from "@/entities/auth/model/types.ts";
@@ -9,12 +10,13 @@ import type { Conversation } from "@/entities/conversation/model/types.ts";
 import { groupConversationsByDate } from "@/features/conversations/lib/groupConversations.ts";
 import { usePrivateAvatar } from "@/features/profile/hooks/usePrivateAvatar.ts";
 import { Brand } from "@/shared/components/Brand/Brand.tsx";
+import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
 import { IconButton } from "@/shared/components/IconButton/IconButton.tsx";
+import { NotificationsBell } from "@/widgets/NotificationsBell/NotificationsBell.tsx";
 import {
   BookOpenCheck,
   Building2,
   Check,
-  Cpu,
   Eye,
   EyeOff,
   FileSearch,
@@ -27,14 +29,14 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
-  Settings2,
+  Settings,
   ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 interface SidebarProps {
   activeConversation?: Conversation;
@@ -67,9 +69,10 @@ export function Sidebar({
 }: SidebarProps) {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const profileMenuRef = useRef<HTMLDivElement>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement>(null);
   const { preference, setPreference } = useTheme();
-  const { profile, profileClient } = useAuthContext();
+  const { profile, profileClient, currentUser } = useAuthContext();
+  const { branding } = useUiPreferences();
   const conversationsContext = useConversationsContext();
   const capabilities = useUiCapabilities();
   const avatar = usePrivateAvatar(profileClient, profile?.profile_picture_url);
@@ -103,6 +106,12 @@ export function Sidebar({
     user?.username ||
     "Usuario";
   const emailLabel = profile?.email || user?.email || "Sin correo";
+  const activeTenantName =
+    branding.workspaceName.trim() ||
+    currentUser?.tenantMemberships?.find(
+      (membership) => membership.tenant_id === currentUser.activeTenantId,
+    )?.tenant_name ||
+    "Espacio principal";
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -117,32 +126,6 @@ export function Sidebar({
       ? [{ route: appRoutes.studio, label: "Studio", icon: Sparkles }]
       : []),
   ];
-
-  const adminNavItems = [
-    ...(capabilities.canAdmin
-      ? [
-          { route: appRoutes.admin, label: "Organización", icon: Building2 },
-          { route: appRoutes.auditLogs, label: "Auditoría", icon: ShieldCheck },
-        ]
-      : []),
-    ...(capabilities.canManageAiSettings
-      ? [{ route: appRoutes.settingsAi, label: "Configuración IA", icon: Cpu }]
-      : []),
-  ];
-
-  useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
-      if (!profileMenuRef.current?.contains(event.target as Node)) {
-        setProfileMenuOpen(false);
-      }
-    }
-
-    if (profileMenuOpen) {
-      document.addEventListener("mousedown", handleOutsideClick);
-    }
-
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [profileMenuOpen]);
 
   const renderAvatar = () => {
     if (avatar.src) {
@@ -169,17 +152,29 @@ export function Sidebar({
       className={`sidebar blandskron-sidebar ${collapsed ? "collapsed" : ""}`}
     >
       <div className="sidebar-top">
-        <Brand variant={collapsed ? "isotipo" : "compact"} />
-        <IconButton
-          onClick={collapsed ? onOpen : onClose}
-          aria-label={collapsed ? "Abrir menu" : "Cerrar menu"}
-        >
-          {collapsed ? (
-            <PanelLeftOpen size={19} />
-          ) : (
-            <PanelLeftClose size={19} />
-          )}
-        </IconButton>
+        {collapsed ? (
+          <button
+            type="button"
+            className="sidebar-collapsed-brand-btn"
+            onClick={onOpen}
+            aria-label="Abrir barra lateral"
+            title="Abrir barra lateral"
+          >
+            <span className="sidebar-collapsed-brand-logo" aria-hidden="true">
+              <Brand variant="isotipo" />
+            </span>
+            <span className="sidebar-collapsed-brand-expand" aria-hidden="true">
+              <PanelLeftOpen size={19} />
+            </span>
+          </button>
+        ) : (
+          <>
+            <Brand variant="compact" />
+            <IconButton onClick={onClose} aria-label="Cerrar menu">
+              <PanelLeftClose size={19} />
+            </IconButton>
+          </>
+        )}
       </div>
 
       <div className="sidebar-primary-actions">
@@ -232,28 +227,11 @@ export function Sidebar({
           </button>
         ))}
 
-        {capabilities.showAdminSection && adminNavItems.length > 0 && (
-          <div
-            className="sidebar-nav-group"
-            role="group"
-            aria-label="Administración"
-          >
-            <span className="sidebar-group-label">Administración</span>
-            {adminNavItems.map((item) => (
-              <button
-                aria-current={activeRoute === item.route ? "page" : undefined}
-                className={`sidebar-nav-item ${activeRoute === item.route ? "active" : ""}`.trim()}
-                key={`${item.route}-${item.label}`}
-                onClick={() => navigate(item.route)}
-                title={item.label}
-                type="button"
-              >
-                <item.icon size={17} />
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <NotificationsBell
+          variant="sidebar"
+          collapsed={collapsed}
+          onNavigate={navigate}
+        />
       </nav>
 
       <div className="history-label">Recientes</div>
@@ -340,151 +318,9 @@ export function Sidebar({
       </nav>
 
       <div className="sidebar-footer-container">
-        <div
-          className="sidebar-profile-menu-wrap"
-          ref={profileMenuRef}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setProfileMenuOpen(false);
-              profileMenuRef.current
-                ?.querySelector<HTMLButtonElement>(".sidebar-account")
-                ?.focus();
-            }
-          }}
-        >
-          {profileMenuOpen && (
-            <div
-              id="account-actions"
-              className="sidebar-profile-menu"
-              role="region"
-              aria-label="Menú de cuenta y preferencias"
-            >
-              <div className="profile-menu-header">
-                <div className="profile-menu-identity">
-                  <strong>{displayName}</strong>
-                  <span>{emailLabel}</span>
-                </div>
-                <span
-                  className={`role-badge role-badge--${capabilities.effectiveRoleLabel.toLowerCase()}`}
-                >
-                  {capabilities.effectiveRoleLabel}
-                </span>
-              </div>
-
-              <div className="profile-menu-section">
-                <span className="profile-menu-section-label">Apariencia</span>
-                <div
-                  className="profile-theme-group"
-                  role="group"
-                  aria-label="Tema de apariencia"
-                >
-                  {(
-                    [
-                      { id: "dark", label: "Oscuro", icon: Moon },
-                      { id: "light", label: "Claro", icon: Sun },
-                      { id: "system", label: "Sistema", icon: Monitor },
-                    ] as const
-                  ).map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      className={`profile-theme-option ${preference === option.id ? "active" : ""}`.trim()}
-                      aria-pressed={preference === option.id}
-                      onClick={() => setPreference(option.id)}
-                    >
-                      <option.icon size={13} aria-hidden="true" />
-                      <span>{option.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="profile-menu-divider" />
-
-              <button
-                type="button"
-                className="profile-menu-item"
-                onClick={() => {
-                  sessionStorage.setItem("blandskron:profile-tab", "personal");
-                  setProfileMenuOpen(false);
-                  navigate(appRoutes.profile);
-                }}
-              >
-                <Settings2 size={15} aria-hidden="true" />
-                <span>Perfil y ajustes</span>
-              </button>
-
-              <button
-                type="button"
-                className="profile-menu-item"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  window.dispatchEvent(
-                    new CustomEvent("krondocs:open-shortcuts-modal"),
-                  );
-                }}
-              >
-                <Keyboard size={15} aria-hidden="true" />
-                <span>Atajos de teclado</span>
-                <kbd aria-hidden="true">Ctrl+/</kbd>
-              </button>
-
-              <button
-                type="button"
-                className="profile-menu-item"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  window.dispatchEvent(
-                    new CustomEvent("krondocs:open-quick-guide"),
-                  );
-                }}
-              >
-                <BookOpenCheck size={15} aria-hidden="true" />
-                <span>Guía rápida y Confianza</span>
-              </button>
-
-              {capabilities.canSimulateUserView && (
-                <>
-                  <div className="profile-menu-divider" />
-                  <button
-                    type="button"
-                    className={`profile-menu-item ${capabilities.simulatingUserView ? "is-active-toggle" : ""}`.trim()}
-                    aria-pressed={capabilities.simulatingUserView}
-                    onClick={() => {
-                      capabilities.toggleSimulatingUserView();
-                      setProfileMenuOpen(false);
-                    }}
-                  >
-                    {capabilities.simulatingUserView ? (
-                      <EyeOff size={15} aria-hidden="true" />
-                    ) : (
-                      <Eye size={15} aria-hidden="true" />
-                    )}
-                    <span>
-                      {capabilities.simulatingUserView
-                        ? "Volver a vista administrador"
-                        : "Simular vista de usuario"}
-                    </span>
-                  </button>
-                </>
-              )}
-
-              <div className="profile-menu-divider" />
-
-              <button
-                type="button"
-                className="profile-menu-item danger"
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  onLogout?.();
-                }}
-              >
-                <LogOut size={15} aria-hidden="true" />
-                <span>Cerrar sesión</span>
-              </button>
-            </div>
-          )}
+        <div className="sidebar-profile-menu-wrap">
           <button
+            ref={profileTriggerRef}
             aria-expanded={profileMenuOpen}
             aria-controls="account-actions"
             className={`sidebar-account interactive ${activeRoute === appRoutes.profile ? "active" : ""}`}
@@ -502,6 +338,163 @@ export function Sidebar({
               </span>
             </div>
           </button>
+
+          <FloatingPortal
+            open={profileMenuOpen}
+            anchorRef={profileTriggerRef}
+            onClose={() => setProfileMenuOpen(false)}
+            placement={collapsed ? "right-end" : "top-start"}
+            offset={10}
+            id="account-actions"
+            role="dialog"
+            ariaLabel="Menú de cuenta y preferencias"
+            zIndexLayer="popover"
+            className="sidebar-profile-menu"
+          >
+            <div className="profile-menu-header">
+              <div className="profile-menu-identity">
+                <strong>{displayName}</strong>
+                <span>{emailLabel}</span>
+                <span className="profile-menu-tenant">
+                  <Building2 size={11} aria-hidden="true" />
+                  <span>{activeTenantName}</span>
+                </span>
+              </div>
+              <span
+                className={`role-badge role-badge--${capabilities.effectiveRoleLabel.toLowerCase()}`}
+              >
+                {capabilities.effectiveRoleLabel}
+              </span>
+            </div>
+
+            <div className="profile-menu-section">
+              <span className="profile-menu-section-label">Apariencia</span>
+              <div
+                className="profile-theme-group"
+                role="group"
+                aria-label="Tema de apariencia"
+              >
+                {(
+                  [
+                    { id: "dark", label: "Oscuro", icon: Moon },
+                    { id: "light", label: "Claro", icon: Sun },
+                    { id: "system", label: "Sistema", icon: Monitor },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={`profile-theme-option ${preference === option.id ? "active" : ""}`.trim()}
+                    aria-pressed={preference === option.id}
+                    onClick={() => setPreference(option.id)}
+                  >
+                    <option.icon size={13} aria-hidden="true" />
+                    <span>{option.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="profile-menu-divider" />
+
+            <button
+              type="button"
+              className="profile-menu-item"
+              onClick={() => {
+                sessionStorage.setItem("blandskron:profile-tab", "personal");
+                setProfileMenuOpen(false);
+                navigate(appRoutes.profile);
+              }}
+            >
+              <Settings size={15} aria-hidden="true" />
+              <span>Ajustes</span>
+            </button>
+
+            {capabilities.showAdminSection && (
+              <button
+                type="button"
+                className="profile-menu-item"
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  navigate(
+                    capabilities.canAdmin
+                      ? appRoutes.admin
+                      : appRoutes.settingsAi,
+                  );
+                }}
+              >
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>Consola de Administración</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="profile-menu-item"
+              onClick={() => {
+                setProfileMenuOpen(false);
+                window.dispatchEvent(
+                  new CustomEvent("krondocs:open-shortcuts-modal"),
+                );
+              }}
+            >
+              <Keyboard size={15} aria-hidden="true" />
+              <span>Atajos de teclado</span>
+              <kbd aria-hidden="true">Ctrl+/</kbd>
+            </button>
+
+            <button
+              type="button"
+              className="profile-menu-item"
+              onClick={() => {
+                setProfileMenuOpen(false);
+                navigate(appRoutes.settingsGuide);
+              }}
+            >
+              <BookOpenCheck size={15} aria-hidden="true" />
+              <span>Guía rápida y Confianza</span>
+            </button>
+
+            {capabilities.canSimulateUserView && (
+              <>
+                <div className="profile-menu-divider" />
+                <button
+                  type="button"
+                  className={`profile-menu-item ${capabilities.simulatingUserView ? "is-active-toggle" : ""}`.trim()}
+                  aria-pressed={capabilities.simulatingUserView}
+                  onClick={() => {
+                    capabilities.toggleSimulatingUserView();
+                    setProfileMenuOpen(false);
+                  }}
+                >
+                  {capabilities.simulatingUserView ? (
+                    <EyeOff size={15} aria-hidden="true" />
+                  ) : (
+                    <Eye size={15} aria-hidden="true" />
+                  )}
+                  <span>
+                    {capabilities.simulatingUserView
+                      ? "Volver a vista administrador"
+                      : "Simular vista de usuario"}
+                  </span>
+                </button>
+              </>
+            )}
+
+            <div className="profile-menu-divider" />
+
+            <button
+              type="button"
+              className="profile-menu-item danger"
+              onClick={() => {
+                setProfileMenuOpen(false);
+                onLogout?.();
+              }}
+            >
+              <LogOut size={15} aria-hidden="true" />
+              <span>Cerrar sesión</span>
+            </button>
+          </FloatingPortal>
         </div>
       </div>
     </aside>

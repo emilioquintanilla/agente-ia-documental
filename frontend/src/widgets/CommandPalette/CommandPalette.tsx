@@ -52,45 +52,80 @@ export function buildCommandItems(permissions: {
     },
     {
       id: "profile",
-      label: "Mi perfil",
-      description: "Datos de cuenta, avatar y seguridad",
+      label: "Ajustes · Perfil institucional",
+      description: "Datos de cuenta, avatar, permisos y seguridad",
       route: appRoutes.profile,
-      keywords: "perfil cuenta avatar contraseña",
+      keywords: "ajustes perfil cuenta avatar contraseña seguridad",
+    },
+    {
+      id: "settings-appearance",
+      label: "Ajustes · Apariencia y lectura",
+      description: "Tema oscuro/claro, densidad y tamaño de texto",
+      route: appRoutes.settingsAppearance,
+      keywords: "tema oscuro claro densidad lectura fuente apariencia",
+    },
+    {
+      id: "settings-privacy",
+      label: "Privacidad y soberanía",
+      description: "Conversión local, citas verificables y aislamiento",
+      route: appRoutes.settingsPrivacy,
+      keywords: "privacidad confianza soberania citas seguridad",
+    },
+    {
+      id: "settings-usage",
+      label: "Uso y capacidad del espacio",
+      description: "Conteo de documentos vigentes, borradores y formatos",
+      route: appRoutes.settingsUsage,
+      keywords: "uso capacidad documentos vigentes borradores limites",
     },
   );
   if (permissions.canUseIntegrations) {
     items.push({
       id: "applications",
-      label: "Aplicaciones e importación",
-      description: "Google Drive OAuth PKCE y lotes ZIP/Markdown",
+      label: "Conectores e importación",
+      description: "Google Drive y colecciones ZIP/Markdown",
       route: appRoutes.applications,
-      keywords: "aplicaciones drive importacion zip markdown",
+      keywords: "conectores aplicaciones drive importacion zip markdown",
     });
   }
   if (permissions.canManageAiSettings) {
     items.push({
       id: "settings-ai",
-      label: "Configuración de IA",
-      description: "Elegir entre Ollama local CPU o Groq cifrado",
+      label: "Motor IA y conversión",
+      description: "Proveedor de generación y nivel de conversión local",
       route: appRoutes.settingsAi,
-      keywords: "ia ollama groq modelos api key proveedor",
+      keywords: "ia ollama groq mineru ocr modelos api key proveedor",
     });
   }
   if (permissions.canAdmin) {
     items.push(
       {
         id: "admin",
-        label: "Administración multiempresa",
-        description: "Empresas, áreas, usuarios, grupos y permisos RBAC",
+        label: "Organización y áreas",
+        description: "Administrar organizaciones y estructura de áreas",
         route: appRoutes.admin,
-        keywords: "admin empresas tenants usuarios grupos rbac",
+        keywords: "admin organizacion empresas tenants areas",
+      },
+      {
+        id: "admin-users",
+        label: "Usuarios, grupos y roles",
+        description: "Alta de cuentas, plantillas de rol y permisos",
+        route: appRoutes.adminUsers,
+        keywords: "usuarios grupos roles permisos plantillas rbac",
       },
       {
         id: "audit",
         label: "Auditoría de seguridad",
-        description: "Bitácora inmutable de cambios críticos y exportación CSV",
+        description: "Bitácora de cambios críticos y exportación CSV",
         route: appRoutes.auditLogs,
         keywords: "auditoria logs seguridad csv eventos",
+      },
+      {
+        id: "workspace-branding",
+        label: "Personalización del espacio",
+        description: "Nombre visible, aviso del chat y accesos rápidos",
+        route: appRoutes.settingsWorkspace,
+        keywords: "personalizacion espacio branding prompts aviso chat",
       },
     );
   }

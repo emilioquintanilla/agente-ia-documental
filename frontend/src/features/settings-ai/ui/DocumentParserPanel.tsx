@@ -90,6 +90,12 @@ export function DocumentParserPanel({
     return null;
   }
 
+  const tierLabels: Record<string, string> = {
+    flash: "Rápido",
+    basic: "Equilibrado (OCR y tablas)",
+    standard: "Máxima precisión",
+  };
+
   return (
     <section
       className="settings-ai-card settings-ai-parser-card"
@@ -103,11 +109,10 @@ export function DocumentParserPanel({
       </div>
 
       <p className="settings-ai-meta">
-        Convierte localmente archivos <code>.pdf</code>, <code>.docx</code>,{" "}
-        <code>.xlsx</code> y <code>.pptx</code> a Markdown estructurado con
-        MinerU sin enviar documentos a servidores externos. Los archivos Office
-        siempre usan <code>flash</code> y los archivos <code>.md</code>/
-        <code>.txt</code> se indexan directamente.
+        Convierte localmente archivos PDF, Word, Excel y PowerPoint a texto
+        estructurado sin enviar documentos a servidores externos. Los archivos
+        de Office usan siempre el modo Rápido y los archivos Markdown o texto
+        plano se indexan directamente.
       </p>
 
       <form onSubmit={handleSave} className="settings-ai-form">
@@ -141,7 +146,7 @@ export function DocumentParserPanel({
                     {isLocked && (
                       <span className="settings-ai-parser-lock-badge">
                         <Lock size={12} aria-hidden="true" />
-                        Bloqueado por hardware
+                        Requiere mayor capacidad de servidor
                       </span>
                     )}
                   </div>
@@ -150,7 +155,10 @@ export function DocumentParserPanel({
                   </span>
                   {isLocked && option.locked_reason && (
                     <span className="settings-ai-parser-lock-note">
-                      {option.locked_reason}
+                      {option.locked_reason.replace(
+                        /DOCUMENT_PARSER_MAX_TIER\s*=?\s*/gi,
+                        "capacidad configurada del servidor ",
+                      )}
                     </span>
                   )}
                 </label>
@@ -168,8 +176,12 @@ export function DocumentParserPanel({
             {saving ? "Guardando nivel…" : "Guardar nivel de conversión"}
           </Button>
           <span className="settings-ai-meta">
-            Límite del servidor: <code>{settings.max_tier}</code> · Activo:{" "}
-            <code>{settings.tier}</code>
+            Capacidad máxima habilitada:{" "}
+            <strong>
+              {tierLabels[settings.max_tier] || settings.max_tier}
+            </strong>{" "}
+            · Nivel activo:{" "}
+            <strong>{tierLabels[settings.tier] || settings.tier}</strong>
           </span>
         </div>
       </form>

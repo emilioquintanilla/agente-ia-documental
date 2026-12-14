@@ -217,12 +217,13 @@
 .message-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.7;
+  font-size: var(--reading-font-size, 14.5px);
+  line-height: var(--reading-line-height, 1.7);
 }
 
 .message-text.reading-mode-serif {
   font-family: var(--font-serif);
-  font-size: 15.5px;
+  font-size: calc(var(--reading-font-size, 14.5px) + 1px);
   line-height: 1.78;
   max-width: 68ch;
 }
@@ -946,19 +947,16 @@ button.citation-chip:focus-visible {
 }
 
 .chat-scope-menu {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 6px);
-  z-index: 30;
   width: min(310px, calc(100vw - 32px));
   padding: 6px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background: var(--surface-elevated);
+  background: var(--surface-popover);
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   gap: 3px;
+  overflow-y: auto;
 }
 
 .chat-scope-menu-item {

@@ -87,7 +87,7 @@ test("admin refuses duplicate submit, preserves conflicts and resets forms acros
     return false;
   });
   await page.goto("/admin");
-  const name = page.getByLabel("Nombre del area", { exact: true });
+  const name = page.getByLabel("Nombre del área", { exact: true });
   await name.fill("Borrador sintético");
   await name.evaluate((input) => { input.form.requestSubmit(); input.form.requestSubmit(); });
   await expect.poll(() => writes).toBe(1);
