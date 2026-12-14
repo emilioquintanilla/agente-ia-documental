@@ -31,6 +31,8 @@ from app.interfaces.api.v1.schemas.document_schema import (
     DocumentMarkdownUpdateResponse,
     DocumentProcessResponse,
     DocumentStatusResponse,
+    DocumentTitleUpdateRequest,
+    DocumentTitleUpdateResponse,
     DocumentUploadResponse,
 )
 
@@ -161,6 +163,35 @@ def update_document_lifecycle(
         version_number=updated.version_number,
         version_note=updated.version_note,
         superseded_document_ids=superseded_ids,
+    )
+
+
+@router.patch(
+    "/{document_id}/title",
+    response_model=DocumentTitleUpdateResponse,
+    responses={409: {"description": "Document is being modified."}},
+)
+def update_document_title(
+    document_id: str,
+    payload: DocumentTitleUpdateRequest,
+    current_user: dict = Depends(require_authenticated_user),
+    reader: DocumentReader = Depends(get_document_reader),
+    writer: Any = Depends(get_document_writer),
+) -> DocumentTitleUpdateResponse:
+    document = reader.get_by_id(document_id)
+    if document is None or not can_manage_document(current_user, document):
+        raise DocumentNotFoundError(f"Document {document_id} was not found.")
+    updated, previous_filename, changed = writer.update_document_title(
+        document_id,
+        payload.title,
+        actor_user_id=user_id(current_user),
+        authorize=lambda locked_doc: can_manage_document(current_user, locked_doc),
+    )
+    return DocumentTitleUpdateResponse(
+        document_id=updated.document_id,
+        filename=updated.filename,
+        previous_filename=previous_filename,
+        changed=changed,
     )
 
 

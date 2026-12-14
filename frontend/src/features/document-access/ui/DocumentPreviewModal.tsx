@@ -19,11 +19,17 @@ import {
   resolveInitialViewerTab,
 } from "@/features/document-access/api/document-access.api.ts";
 import {
+  renameDocumentTitle,
   reprocessDocument,
   updateDocumentLifecycle,
   updateDocumentMarkdown,
   uploadDocumentVersion,
 } from "@/features/documents/api/document.api.ts";
+import {
+  emitDocumentRenamed,
+  splitFilenameTitle,
+  validateDocumentTitleInput,
+} from "@/features/documents/lib/document-title.ts";
 import {
   isSupportedDocumentFile,
   SUPPORTED_DOCUMENT_ACCEPT,
@@ -73,7 +79,9 @@ export function DocumentPreviewModal({
   onClose,
   onDownload,
   onDocumentUpdated,
+  onDocumentRenamed,
   onSelectDocument,
+  allowManage = true,
   page,
   section,
   highlightText,
@@ -84,7 +92,9 @@ export function DocumentPreviewModal({
   onClose: () => void;
   onDownload: (document: DocumentItem) => void;
   onDocumentUpdated?: (createdDocument?: DocumentItem) => void | Promise<void>;
+  onDocumentRenamed?: (documentId: string, filename: string) => void;
   onSelectDocument?: (document: DocumentItem) => void;
+  allowManage?: boolean;
   page?: number | null;
   section?: string | null;
   highlightText?: string | null;
@@ -107,10 +117,13 @@ export function DocumentPreviewModal({
   const [draftMarkdown, setDraftMarkdown] = useState("");
   const [confirmReprocess, setConfirmReprocess] = useState(false);
   const [busyAction, setBusyAction] = useState<
-    "" | "save" | "reprocess" | "lifecycle" | "uploadVersion"
+    "" | "save" | "reprocess" | "lifecycle" | "uploadVersion" | "rename"
   >("");
   const [statusMessage, setStatusMessage] = useState("");
   const [actionError, setActionError] = useState("");
+  const [isRenamingTitle, setIsRenamingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [renameError, setRenameError] = useState("");
   const [versions, setVersions] = useState<DocumentVersionItem[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [versionsError, setVersionsError] = useState("");
@@ -182,6 +195,9 @@ export function DocumentPreviewModal({
     setBusyAction("");
     setStatusMessage("");
     setActionError("");
+    setIsRenamingTitle(false);
+    setTitleDraft("");
+    setRenameError("");
     setContentData(null);
     setDraftMarkdown("");
     setVersions([]);
@@ -312,7 +328,10 @@ export function DocumentPreviewModal({
       ? `${originalPreview.url.split("#")[0]}#page=${page}`
       : originalPreview.url;
   const allowDownload = contentData ? contentData.allowDownload : true;
-  const canManage = Boolean(contentData?.canManage);
+  const canManage = allowManage !== false && Boolean(contentData?.canManage);
+  const displayedFilename =
+    originalPreview.filename || contentData?.filename || document.filename;
+  const { extension: lockedExtension } = splitFilenameTitle(displayedFilename);
   const effectiveLifecycle = normalizeLifecycleStatus(
     contentData?.lifecycleStatus || document.lifecycleStatus,
   );
@@ -323,6 +342,50 @@ export function DocumentPreviewModal({
     document.status ||
     "PROCESSED"
   ).toUpperCase();
+
+  function handleStartRename() {
+    const { baseName } = splitFilenameTitle(displayedFilename);
+    setTitleDraft(baseName);
+    setRenameError("");
+    setIsRenamingTitle(true);
+  }
+
+  async function handleSaveRename(event: FormEvent) {
+    event.preventDefault();
+    if (!document || busyAction) return;
+    const validation = validateDocumentTitleInput(
+      titleDraft,
+      displayedFilename,
+    );
+    if (!validation.ok) {
+      setRenameError(validation.error);
+      return;
+    }
+    setBusyAction("rename");
+    setRenameError("");
+    try {
+      const updated = await renameDocumentTitle(
+        documentClient,
+        document.documentId,
+        titleDraft,
+      );
+      setOriginalPreview((current) => ({
+        ...current,
+        filename: updated.filename,
+      }));
+      setContentData((current) =>
+        current ? { ...current, filename: updated.filename } : current,
+      );
+      setIsRenamingTitle(false);
+      emitDocumentRenamed(document.documentId, updated.filename);
+      onDocumentRenamed?.(document.documentId, updated.filename);
+      await onDocumentUpdated?.();
+    } catch (caughtError) {
+      setRenameError(toError(caughtError).message);
+    } finally {
+      setBusyAction("");
+    }
+  }
 
   async function handleSaveMarkdown() {
     if (!document || busyAction) return;
@@ -503,7 +566,82 @@ export function DocumentPreviewModal({
                 {formatVersionBadge(effectiveVersionNumber, effectiveLifecycle)}
               </span>
             </p>
-            <h3>{originalPreview.filename || document.filename}</h3>
+            {isRenamingTitle ? (
+              <form
+                className="document-preview-rename-form"
+                onSubmit={(event) => void handleSaveRename(event)}
+              >
+                <div className="document-preview-rename-row">
+                  <input
+                    type="text"
+                    className="document-preview-rename-input"
+                    aria-label="Nuevo título del documento"
+                    value={titleDraft}
+                    autoFocus
+                    disabled={busyAction === "rename"}
+                    onChange={(event) => {
+                      setTitleDraft(event.target.value);
+                      setRenameError("");
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setIsRenamingTitle(false);
+                        setRenameError("");
+                      }
+                    }}
+                  />
+                  {lockedExtension ? (
+                    <span
+                      className="document-preview-rename-ext"
+                      title="La extensión original se conserva automáticamente"
+                    >
+                      {lockedExtension}
+                    </span>
+                  ) : null}
+                  <button
+                    type="submit"
+                    className="action-button-primary document-preview-rename-btn"
+                    disabled={busyAction === "rename" || !titleDraft.trim()}
+                  >
+                    <Save size={14} aria-hidden="true" />
+                    {busyAction === "rename" ? "Guardando…" : "Guardar"}
+                  </button>
+                  <button
+                    type="button"
+                    className="action-button-secondary document-preview-rename-btn"
+                    disabled={busyAction === "rename"}
+                    onClick={() => {
+                      setIsRenamingTitle(false);
+                      setRenameError("");
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+                {renameError ? (
+                  <p className="document-preview-rename-error" role="alert">
+                    {renameError}
+                  </p>
+                ) : null}
+              </form>
+            ) : (
+              <div className="document-preview-heading-row">
+                <h3>{displayedFilename}</h3>
+                {canManage ? (
+                  <button
+                    type="button"
+                    className="icon-action-button document-preview-rename-trigger"
+                    onClick={handleStartRename}
+                    aria-label="Renombrar documento"
+                    title="Renombrar documento"
+                  >
+                    <Pencil size={15} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            )}
           </div>
           <div className="document-preview-actions">
             {isPdf && embedSrc ? (

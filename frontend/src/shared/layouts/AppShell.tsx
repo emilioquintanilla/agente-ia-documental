@@ -1,9 +1,9 @@
 import { IconButton } from "@/shared/components/IconButton/IconButton.tsx";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { useMediaQuery } from "@/shared/hooks/useMediaQuery.ts";
-import { Menu, Plus } from "lucide-react";
+import { Bell, Menu, Plus } from "lucide-react";
 import type { PropsWithChildren, ReactNode } from "react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export function AppShell({
   sidebarOpen,
@@ -20,14 +20,29 @@ export function AppShell({
   onNavigate?: (route: string) => void;
 }>) {
   const mobile = useMediaQuery("(max-width: 767px)");
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     const main = document.getElementById("main-content");
     main?.focus({ preventScroll: true });
   }, []);
 
+  useEffect(() => {
+    const onUnread = (event: Event) => {
+      const detail = (event as CustomEvent<{ count?: number }>).detail;
+      setUnreadCount(Number(detail?.count || 0));
+    };
+    window.addEventListener("krondocs:notifications-unread", onUnread);
+    return () =>
+      window.removeEventListener("krondocs:notifications-unread", onUnread);
+  }, []);
+
   function handleMobileNewChat() {
     window.dispatchEvent(new CustomEvent("krondocs:quick-new-chat"));
+  }
+
+  function handleMobileNotifications() {
+    window.dispatchEvent(new CustomEvent("krondocs:toggle-notifications"));
   }
 
   return (
@@ -37,7 +52,11 @@ export function AppShell({
       </a>
       {mobile ? (
         <>
-          <div className="mobile-topbar">
+          <div
+            className="mobile-topbar"
+            role="region"
+            aria-label="Barra superior móvil"
+          >
             <IconButton
               className="workspace-menu"
               aria-label="Abrir navegación"
@@ -48,18 +67,36 @@ export function AppShell({
               <Menu size={20} />
             </IconButton>
             <span className="mobile-topbar-title">{pageTitle}</span>
-            {onNavigate ? (
-              <IconButton
-                className="mobile-new-chat-btn"
-                aria-label="Nuevo chat"
-                title="Nuevo chat"
-                onClick={handleMobileNewChat}
+            <div className="mobile-topbar-actions">
+              <button
+                type="button"
+                className="mobile-notifications-btn"
+                aria-label={
+                  unreadCount > 0
+                    ? `Notificaciones (${unreadCount} sin leer)`
+                    : "Notificaciones"
+                }
+                title="Notificaciones"
+                onClick={handleMobileNotifications}
               >
-                <Plus size={18} />
-              </IconButton>
-            ) : (
-              <span className="mobile-topbar-spacer" aria-hidden="true" />
-            )}
+                <Bell size={18} aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span className="notifications-bell-badge" aria-hidden="true">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </button>
+              {onNavigate ? (
+                <IconButton
+                  className="mobile-new-chat-btn"
+                  aria-label="Nuevo chat"
+                  title="Nuevo chat"
+                  onClick={handleMobileNewChat}
+                >
+                  <Plus size={18} />
+                </IconButton>
+              ) : null}
+            </div>
           </div>
           {sidebarOpen && (
             <ModalDialog

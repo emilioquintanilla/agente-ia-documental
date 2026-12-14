@@ -2,6 +2,7 @@ import {
   ConversationsProvider,
   useConversationsContext,
 } from "@/app/providers/ConversationsProvider.tsx";
+import { NotificationsProvider } from "@/app/providers/NotificationsProvider.tsx";
 import {
   UiCapabilitiesProvider,
   useUiCapabilities,
@@ -10,6 +11,7 @@ import { LoginPage } from "@/pages/LoginPage/LoginPage.tsx";
 import { ErrorBoundary } from "@/shared/components/ErrorBoundary.tsx";
 import { PageState } from "@/shared/components/PageState.tsx";
 import { CommandPalette } from "@/widgets/CommandPalette/CommandPalette.tsx";
+import { NotificationsBell } from "@/widgets/NotificationsBell/NotificationsBell.tsx";
 import { QuickGuideModal } from "@/widgets/QuickGuideModal/QuickGuideModal.tsx";
 import { ShortcutsModal } from "@/widgets/ShortcutsModal/ShortcutsModal.tsx";
 import { Eye } from "lucide-react";
@@ -84,7 +86,9 @@ function AppGate() {
   return (
     <UiCapabilitiesProvider>
       <ConversationsProvider>
-        <AuthenticatedApp route={route} navigate={navigate} />
+        <NotificationsProvider>
+          <AuthenticatedApp route={route} navigate={navigate} />
+        </NotificationsProvider>
       </ConversationsProvider>
     </UiCapabilitiesProvider>
   );
@@ -97,10 +101,16 @@ function AuthenticatedApp({
   route: string;
   navigate: (nextRoute: string, replace?: boolean) => void;
 }) {
+  const { currentUser } = useAuthContext();
   const capabilities = useUiCapabilities();
   const conversationsContext = useConversationsContext();
   const { canUseChat, canUseIntegrations, canAdmin, canManageAiSettings } =
     capabilities;
+
+  const activeTenantName =
+    currentUser?.tenantMemberships?.find(
+      (membership) => membership.tenant_id === currentUser.activeTenantId,
+    )?.tenant_name || "";
 
   const denied =
     (route === appRoutes.chat && !canUseChat) ||
@@ -178,6 +188,22 @@ function AuthenticatedApp({
             </button>
           </div>
         )}
+        <div
+          className="workspace-global-topbar"
+          role="region"
+          aria-label="Barra del espacio de trabajo"
+        >
+          <div className="workspace-global-topbar-context">
+            {activeTenantName ? (
+              <span className="workspace-tenant-pill">{activeTenantName}</span>
+            ) : (
+              <span className="workspace-tenant-pill">KronDocs</span>
+            )}
+          </div>
+          <div className="workspace-global-topbar-actions">
+            <NotificationsBell onNavigate={navigate} variant="desktop" />
+          </div>
+        </div>
         {pageNode}
       </div>
       <CommandPalette

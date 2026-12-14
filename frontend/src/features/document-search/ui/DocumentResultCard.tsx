@@ -12,6 +12,7 @@ import {
   FileText,
   FolderInput,
   MoreVertical,
+  Pencil,
   Send,
   Star,
   Trash2,
@@ -27,9 +28,15 @@ interface DocumentResultCardProps {
   onDownload: DocumentAction;
   onMoveToFolder: DocumentAction;
   onPreview: DocumentAction;
+  onRename?: DocumentAction;
   onSendToChat: DocumentAction;
   onToggleFavorite: DocumentAction;
-  permissions?: { download?: boolean; delete?: boolean; assign?: boolean };
+  permissions?: {
+    download?: boolean;
+    delete?: boolean;
+    assign?: boolean;
+    manage?: boolean;
+  };
 }
 
 export function DocumentResultCard({
@@ -41,6 +48,7 @@ export function DocumentResultCard({
   onDownload,
   onMoveToFolder,
   onPreview,
+  onRename,
   onSendToChat,
   onToggleFavorite,
   permissions = {},
@@ -53,6 +61,7 @@ export function DocumentResultCard({
   const canDownload = permissions.download !== false;
   const canDelete = permissions.delete !== false;
   const canAssign = Boolean(permissions.assign);
+  const canManage = Boolean(permissions.manage);
   const { icon: FileIcon, badgeClass } = getFileTypeInfo(document.filename);
 
   // Cerrar el menú al hacer clic afuera
@@ -150,6 +159,17 @@ export function DocumentResultCard({
                   <Download size={14} />
                   <span>Descargar</span>
                 </button>
+
+                {canManage && onRename ? (
+                  <button
+                    className="dropdown-item"
+                    onClick={() => handleAction(onRename)}
+                    type="button"
+                  >
+                    <Pencil size={14} />
+                    <span>Renombrar</span>
+                  </button>
+                ) : null}
 
                 <button
                   className="dropdown-item"

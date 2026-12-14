@@ -176,3 +176,30 @@ export function uploadDocumentVersion(
     },
   ).then(normalizeDocument);
 }
+
+interface DocumentTitleUpdateDto {
+  document_id?: string;
+  filename?: string;
+  previous_filename?: string;
+  changed?: boolean;
+}
+
+export function renameDocumentTitle(
+  apiClient: MaybeClient,
+  documentId: string,
+  title: string,
+) {
+  return requireClient(apiClient)<DocumentTitleUpdateDto>(
+    `/api/v1/documents/${encodeURIComponent(documentId)}/title`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    },
+  ).then((payload = {}) => ({
+    documentId: payload.document_id || documentId,
+    filename: payload.filename || title,
+    previousFilename: payload.previous_filename || "",
+    changed: payload.changed !== false,
+  }));
+}

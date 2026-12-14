@@ -26,6 +26,7 @@ async function prepare(page, user, respond) {
     if (path.endsWith("/logout/")) return json({});
     if (path.endsWith("/profile")) return json({ profile_id: null, user_id: String(user.id), version: 0, additional_info: {} });
     if (path.endsWith("/transfers")) return json({ items: [], has_more: false, offset: 0, limit: 50 });
+    if (path.endsWith("/documents/notifications")) return json({ items: [], has_more: false, offset: 0, limit: 20 });
     if (path.endsWith("/conversations") && route.request().method() === "POST") return json({ conversation_id: "synthetic-conversation", title: "Chat sintético" });
     if (path.endsWith("/tenants/")) return json([{ tenant_id: "tenant-one", name: "Empresa uno" }, { tenant_id: "tenant-two", name: "Empresa dos" }]);
     return json([]);

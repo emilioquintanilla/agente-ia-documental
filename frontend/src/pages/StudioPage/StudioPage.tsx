@@ -1,16 +1,24 @@
-import type { PageProps } from "@/app/router/useAppRouter.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
+import type { PageProps } from "@/app/router/useAppRouter.ts";
 import { appRoutes } from "@/app/router/routes.ts";
+import {
+  formatVersionBadge,
+  lifecycleBadgeClass,
+} from "@/entities/document/lib/lifecycle.ts";
 import { askExistingDocuments } from "@/features/chat/api/chat.api.ts";
 import { SafeMarkdown } from "@/features/chat/ui/SafeMarkdown.tsx";
 import { searchDocuments } from "@/features/document-search/api/document-search.api.ts";
+import {
+  DOCUMENT_RENAMED_EVENT,
+  type DocumentRenamedDetail,
+} from "@/features/documents/lib/document-title.ts";
 import { InteractiveQuizPanel } from "@/features/studio/InteractiveQuizPanel.tsx";
 import { OfflineFlashcardDeck } from "@/features/studio/OfflineFlashcardDeck.tsx";
 import {
+  cancelStudioJob,
   createStudioArtifact,
   listStudioArtifacts,
   listStudioJobs,
-  cancelStudioJob,
   type StudioArtifactRecord,
   type StudioJobRecord,
 } from "@/features/studio/api/studio.api.ts";
@@ -27,57 +35,68 @@ import { toError } from "@/shared/lib/errors.ts";
 import { Sidebar } from "@/widgets/Sidebar/Sidebar.tsx";
 import {
   BookOpenCheck,
+  Check,
+  Copy,
   Download,
+  Eye,
   FileText,
   ListChecks,
+  Pencil,
   RefreshCw,
+  Save,
   Sparkles,
   Table2,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-const P0_TEMPLATE_GROUPS = [
+const DELIVERABLE_TEMPLATES = [
   {
     id: "summary.executive",
     label: "Resumen ejecutivo",
-    description: "Síntesis ejecutiva con citas verificadas [Fuente N].",
+    description: "Síntesis ejecutiva clara con citas verificadas.",
     prompt:
       "Genera un resumen ejecutivo estructurado en Markdown citando exclusivamente [Fuente N] de los documentos seleccionados.",
     icon: Sparkles,
   },
   {
     id: "report.technical",
-    label: "Informe técnico / Minuta / FAQ",
+    label: "Informe estructurado / Minuta / FAQ",
     description:
-      "Documento estructurado con secciones, decisiones y vacíos explícitos.",
+      "Documento organizado con hallazgos clave, decisiones y puntos pendientes.",
     prompt:
-      "Redacta un informe técnico con hallazgos, decisiones y vacíos explícitos citando [Fuente N].",
+      "Redacta un informe estructurado con hallazgos, decisiones y vacíos explícitos citando [Fuente N].",
     icon: FileText,
   },
   {
     id: "evidence_table",
-    label: "Tabla de evidencia (+ CSV)",
+    label: "Tabla comparativa con evidencia (+ CSV)",
     description:
-      "Comparativa de métricas con procedencia por celda y exportación CSV segura.",
+      "Matriz comparativa de datos clave con referencia por celda y exportación CSV.",
     prompt:
       "Extrae una tabla de evidencia con indicadores, valores exactos y procedencia [Fuente N] sin inventar cifras.",
     icon: Table2,
   },
   {
     id: "proposed_tasks",
-    label: "Tareas propuestas",
+    label: "Plan de acciones propuestas",
     description:
-      "Lista de tareas extraídas para revisión humana; sin auto-ejecución.",
+      "Lista de acciones concretas extraídas para revisión humana antes de ejecutarse.",
     prompt:
       "Propón una lista de acciones concretas basadas en los documentos citando [Fuente N] para revisión humana.",
     icon: ListChecks,
   },
 ] as const;
 
+const TEMPLATE_LABELS: Record<string, string> = Object.fromEntries(
+  DELIVERABLE_TEMPLATES.map((item) => [item.id, item.label]),
+);
+
 interface SelectableDoc {
   documentId: string;
   filename: string;
   status: string;
+  lifecycleStatus: string;
+  versionNumber: number;
 }
 
 export function StudioPage({ onNavigate }: PageProps) {
@@ -102,11 +121,14 @@ export function StudioPage({ onNavigate }: PageProps) {
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [titleInput, setTitleInput] = useState("");
   const [draftMarkdown, setDraftMarkdown] = useState<string>("");
-  const [citationsDetached, setCitationsDetached] = useState(false);
+  const [resultView, setResultView] = useState<"preview" | "edit">("preview");
+  const [copied, setCopied] = useState(false);
+  const [manuallyEdited, setManuallyEdited] = useState(false);
   const [artifacts, setArtifacts] = useState<StudioArtifactRecord[]>([]);
   const [jobs, setJobs] = useState<StudioJobRecord[]>([]);
   const [studioStatusMsg, setStudioStatusMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -114,6 +136,7 @@ export function StudioPage({ onNavigate }: PageProps) {
     try {
       const searchRes = await searchDocuments(documentSearchClient, {
         status: "PROCESSED",
+        lifecycleStatus: "ACTIVE",
         limit: 50,
       });
       setDocs(
@@ -121,6 +144,8 @@ export function StudioPage({ onNavigate }: PageProps) {
           documentId: item.documentId,
           filename: item.filename,
           status: item.status,
+          lifecycleStatus: item.lifecycleStatus || "ACTIVE",
+          versionNumber: Number(item.versionNumber || 1),
         })),
       );
     } catch {
@@ -137,8 +162,8 @@ export function StudioPage({ onNavigate }: PageProps) {
       setStudioStatusMsg(null);
     } catch (caught) {
       setStudioStatusMsg(
-        `El servicio persistente Knowledge Studio no está activo (${toError(caught).message}). ` +
-          "Para persistir artefactos en PostgreSQL, levanta el perfil opcional --profile studio con STUDIO_ENABLED=true.",
+        `El almacenamiento de entregables guardados no está disponible en este momento (${toError(caught).message}). ` +
+          "Aún puedes generar, revisar y descargar entregables en Markdown o CSV.",
       );
     }
   }, [documentSearchClient, studioClient]);
@@ -146,6 +171,23 @@ export function StudioPage({ onNavigate }: PageProps) {
   useEffect(() => {
     void loadWorkspaceData();
   }, [loadWorkspaceData]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onRenamed = (event: Event) => {
+      const detail = (event as CustomEvent<DocumentRenamedDetail>).detail;
+      if (!detail?.documentId || !detail?.filename) return;
+      setDocs((current) =>
+        current.map((doc) =>
+          doc.documentId === detail.documentId
+            ? { ...doc, filename: detail.filename }
+            : doc,
+        ),
+      );
+    };
+    window.addEventListener(DOCUMENT_RENAMED_EVENT, onRenamed);
+    return () => window.removeEventListener(DOCUMENT_RENAMED_EVENT, onRenamed);
+  }, []);
 
   function toggleDoc(documentId: string) {
     setSelectedDocIds((prev) =>
@@ -155,14 +197,14 @@ export function StudioPage({ onNavigate }: PageProps) {
     );
   }
 
-  async function handleGenerateRealArtifact() {
+  async function handleGenerateDeliverable() {
     if (selectedDocIds.length === 0) {
-      setError("Selecciona al menos un documento procesado antes de generar.");
+      setError("Selecciona al menos un documento vigente antes de generar.");
       return;
     }
     const tpl =
-      P0_TEMPLATE_GROUPS.find((t) => t.id === selectedTemplate) ||
-      P0_TEMPLATE_GROUPS[0];
+      DELIVERABLE_TEMPLATES.find((t) => t.id === selectedTemplate) ||
+      DELIVERABLE_TEMPLATES[0];
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -173,12 +215,15 @@ export function StudioPage({ onNavigate }: PageProps) {
         documentIds: selectedDocIds,
       });
       setDraftMarkdown(response.answer);
-      setCitationsDetached(false);
+      setResultView("preview");
+      setManuallyEdited(false);
       if (!titleInput.trim()) {
-        setTitleInput(`${tpl.label} (${selectedDocIds.length} docs)`);
+        setTitleInput(
+          `${tpl.label} (${selectedDocIds.length} ${selectedDocIds.length === 1 ? "documento" : "documentos"})`,
+        );
       }
       setNotice(
-        `Artefacto generado con ${response.sources.length} fuentes verificadas.`,
+        `Entregable generado con ${response.sources.length} fuentes verificadas.`,
       );
     } catch (caught) {
       setError(toError(caught).message);
@@ -187,25 +232,26 @@ export function StudioPage({ onNavigate }: PageProps) {
     }
   }
 
-  async function handleSaveArtifact() {
+  async function handleSaveDeliverable() {
     if (!draftMarkdown.trim() || selectedDocIds.length === 0) {
       setError(
-        "Genera un artefacto con documentos seleccionados antes de guardar.",
+        "Genera un entregable con documentos seleccionados antes de guardar.",
       );
       return;
     }
-    setBusy(true);
+    const tplLabel = TEMPLATE_LABELS[selectedTemplate] || selectedTemplate;
+    setSaving(true);
     setError(null);
     setNotice(null);
     try {
       const saved = await createStudioArtifact(studioClient, {
         template_id: selectedTemplate,
-        title: titleInput.trim() || `Artefacto ${selectedTemplate}`,
+        title: titleInput.trim() || tplLabel,
         document_ids: selectedDocIds,
         content: {
           schema_version: "1.0.0",
           template_id: selectedTemplate,
-          title: titleInput.trim() || `Artefacto ${selectedTemplate}`,
+          title: titleInput.trim() || tplLabel,
           sections: [
             {
               id: "main",
@@ -228,12 +274,23 @@ export function StudioPage({ onNavigate }: PageProps) {
       });
       setArtifacts((prev) => [saved, ...prev]);
       setNotice(
-        `Artefacto guardado en studio.artifacts (v${saved.version}, estado ${saved.status}).`,
+        `Entregable guardado en Mis entregables guardados (versión ${saved.version}).`,
       );
     } catch (caught) {
       setError(toError(caught).message);
     } finally {
-      setBusy(false);
+      setSaving(false);
+    }
+  }
+
+  async function handleCopyMarkdown() {
+    if (!draftMarkdown.trim()) return;
+    try {
+      await navigator.clipboard.writeText(draftMarkdown);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("No se pudo copiar al portapapeles.");
     }
   }
 
@@ -269,26 +326,36 @@ export function StudioPage({ onNavigate }: PageProps) {
         className="settings-ai-page blandskron-screen"
       >
         <PageHeader
-          eyebrow="KronDocs · Knowledge Studio"
+          eyebrow="KronDocs · Studio"
           title="Knowledge Studio"
-          description="Selecciona documentos autorizados, genera artefactos con citas verificables y guárdalos en studio.artifacts."
+          description="Elige documentos vigentes, genera entregables estructurados con citas verificables y guárdalos en Mis entregables guardados."
           icon={<Sparkles size={20} />}
           actions={
             <div className="ui-toolbar-row">
-              <Button
-                type="button"
-                variant={activeTab === "generate" ? "primary" : "secondary"}
-                onClick={() => setActiveTab("generate")}
+              <div
+                className="studio-segmented-tabs"
+                role="tablist"
+                aria-label="Secciones de Studio"
               >
-                Generar
-              </Button>
-              <Button
-                type="button"
-                variant={activeTab === "artifacts" ? "primary" : "secondary"}
-                onClick={() => setActiveTab("artifacts")}
-              >
-                Mis artefactos ({artifacts.length})
-              </Button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "generate"}
+                  className={`studio-segmented-tab ${activeTab === "generate" ? "active" : ""}`.trim()}
+                  onClick={() => setActiveTab("generate")}
+                >
+                  Crear entregable
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "artifacts"}
+                  className={`studio-segmented-tab ${activeTab === "artifacts" ? "active" : ""}`.trim()}
+                  onClick={() => setActiveTab("artifacts")}
+                >
+                  Mis entregables guardados ({artifacts.length})
+                </button>
+              </div>
               <Button
                 type="button"
                 variant="secondary"
@@ -314,13 +381,13 @@ export function StudioPage({ onNavigate }: PageProps) {
           </div>
         )}
         {notice && (
-          <div className="settings-ai-alert" role="status">
+          <div className="settings-ai-alert settings-ai-alert-ok" role="status">
             {notice}
           </div>
         )}
 
         {activeTab === "generate" ? (
-          <div className="settings-ai-grid">
+          <div className="settings-ai-grid studio-grid">
             <section
               className="settings-ai-card"
               aria-labelledby="studio-docs-heading"
@@ -328,24 +395,44 @@ export function StudioPage({ onNavigate }: PageProps) {
               <div className="settings-ai-card-title">
                 <BookOpenCheck size={18} aria-hidden="true" />
                 <h2 id="studio-docs-heading">
-                  1. Documentos reales ({selectedDocIds.length} seleccionados)
+                  1. Selecciona documentos ({selectedDocIds.length}{" "}
+                  {selectedDocIds.length === 1
+                    ? "seleccionado"
+                    : "seleccionados"}
+                  )
                 </h2>
               </div>
+              <p className="settings-ai-meta">
+                Mostrando documentos procesados en estado vigente.
+              </p>
               {docs.length === 0 ? (
                 <p className="settings-ai-meta">
-                  No hay documentos procesados disponibles todavía. Sube y
-                  procesa archivos en Documentos para generar artefactos reales.
+                  No hay documentos vigentes disponibles todavía. Sube y procesa
+                  archivos en Documentos para crear tu primer entregable.
                 </p>
               ) : (
                 <div className="ui-scroll-box">
                   {docs.map((doc) => (
-                    <label key={doc.documentId} className="ui-check-row">
+                    <label
+                      key={doc.documentId}
+                      className="ui-check-row studio-doc-row"
+                    >
                       <input
                         type="checkbox"
                         checked={selectedDocIds.includes(doc.documentId)}
                         onChange={() => toggleDoc(doc.documentId)}
                       />
-                      <span>{doc.filename}</span>
+                      <span className="studio-doc-name" title={doc.filename}>
+                        {doc.filename}
+                      </span>
+                      <span
+                        className={`studio-doc-badge ${lifecycleBadgeClass(doc.lifecycleStatus)}`}
+                      >
+                        {formatVersionBadge(
+                          doc.versionNumber,
+                          doc.lifecycleStatus,
+                        )}
+                      </span>
                     </label>
                   ))}
                 </div>
@@ -353,23 +440,24 @@ export function StudioPage({ onNavigate }: PageProps) {
 
               <div className="settings-ai-card-title">
                 <Sparkles size={18} aria-hidden="true" />
-                <h2>2. Plantilla P0</h2>
+                <h2>2. Tipo de entregable</h2>
               </div>
               <div className="ui-stack-md">
-                {P0_TEMPLATE_GROUPS.map((tpl) => (
-                  <Button
-                    key={tpl.id}
-                    type="button"
-                    variant={
-                      selectedTemplate === tpl.id ? "primary" : "secondary"
-                    }
-                    className="ui-template-btn"
-                    onClick={() => setSelectedTemplate(tpl.id)}
-                  >
-                    <strong>{tpl.label}</strong>
-                    <small>{tpl.description}</small>
-                  </Button>
-                ))}
+                {DELIVERABLE_TEMPLATES.map((tpl) => {
+                  const isSelected = selectedTemplate === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      className={`studio-template-option ${isSelected ? "is-selected" : ""}`.trim()}
+                      onClick={() => setSelectedTemplate(tpl.id)}
+                    >
+                      <strong>{tpl.label}</strong>
+                      <small>{tpl.description}</small>
+                    </button>
+                  );
+                })}
               </div>
             </section>
 
@@ -379,62 +467,115 @@ export function StudioPage({ onNavigate }: PageProps) {
             >
               <div className="settings-ai-card-title">
                 <FileText size={18} aria-hidden="true" />
-                <h2 id="studio-editor-heading">3. Generación y persistencia</h2>
+                <h2 id="studio-editor-heading">3. Resultado y exportación</h2>
               </div>
               <label className="ui-field-label">
-                Título del artefacto
+                Título del entregable
                 <input
                   type="text"
                   value={titleInput}
-                  placeholder="Ej. Resumen contrato Q4"
+                  placeholder="Ej. Resumen ejecutivo trimestral"
                   onChange={(e) => setTitleInput(e.target.value)}
                 />
               </label>
-              <div className="settings-ai-actions">
+
+              <div className="settings-ai-actions studio-primary-actions">
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={busy || selectedDocIds.length === 0}
-                  onClick={() => void handleGenerateRealArtifact()}
+                  disabled={busy || saving || selectedDocIds.length === 0}
+                  onClick={() => void handleGenerateDeliverable()}
                 >
-                  {busy
-                    ? "Generando..."
-                    : "Generar con documentos seleccionados"}
+                  <Sparkles size={15} aria-hidden="true" />
+                  {busy ? "Generando entregable…" : "Generar entregable"}
                 </Button>
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={busy || !draftMarkdown.trim()}
-                  onClick={() => void handleSaveArtifact()}
+                  disabled={busy || saving || !draftMarkdown.trim()}
+                  onClick={() => void handleSaveDeliverable()}
                 >
-                  Guardar artefacto
+                  <Save size={14} aria-hidden="true" />
+                  {saving ? "Guardando…" : "Guardar entregable"}
                 </Button>
               </div>
-              {citationsDetached && (
-                <div
-                  className="settings-ai-alert settings-ai-alert-error"
-                  role="status"
-                >
-                  Edición manual detectada: algunas citas pueden figurar como{" "}
-                  <strong>detached</strong> hasta regenerar el artefacto.
+
+              {manuallyEdited && (
+                <div className="settings-ai-alert" role="status">
+                  Editaste este texto manualmente. Si necesitas recalcular las
+                  referencias exactas, vuelve a generar el entregable.
                 </div>
               )}
-              <textarea
-                aria-label="Editor Markdown del artefacto"
-                rows={7}
-                className="ui-code-textarea"
-                placeholder="El resultado generado a partir de tus documentos aparecerá aquí."
-                value={draftMarkdown}
-                onChange={(event) => {
-                  setDraftMarkdown(event.target.value);
-                  setCitationsDetached(true);
-                }}
-              />
-              {draftMarkdown.trim() && (
-                <div className="ui-subcard">
+
+              <div className="studio-result-toolbar">
+                <div
+                  className="studio-view-toggle"
+                  role="group"
+                  aria-label="Modo de visualización del entregable"
+                >
+                  <button
+                    type="button"
+                    className={`studio-view-btn ${resultView === "preview" ? "active" : ""}`.trim()}
+                    aria-pressed={resultView === "preview"}
+                    onClick={() => setResultView("preview")}
+                  >
+                    <Eye size={14} aria-hidden="true" />
+                    <span>Vista previa</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`studio-view-btn ${resultView === "edit" ? "active" : ""}`.trim()}
+                    aria-pressed={resultView === "edit"}
+                    onClick={() => setResultView("edit")}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                    <span>Editar texto</span>
+                  </button>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!draftMarkdown.trim()}
+                  onClick={() => void handleCopyMarkdown()}
+                >
+                  {copied ? (
+                    <>
+                      <Check size={14} aria-hidden="true" /> Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" /> Copiar
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              {resultView === "edit" ? (
+                <textarea
+                  aria-label="Editor de texto del entregable"
+                  rows={10}
+                  className="ui-code-textarea"
+                  placeholder="El entregable generado a partir de tus documentos aparecerá aquí."
+                  value={draftMarkdown}
+                  onChange={(event) => {
+                    setDraftMarkdown(event.target.value);
+                    setManuallyEdited(true);
+                  }}
+                />
+              ) : draftMarkdown.trim() ? (
+                <div className="ui-subcard studio-preview-card">
                   <SafeMarkdown content={draftMarkdown} />
                 </div>
+              ) : (
+                <div className="studio-preview-empty">
+                  <p>
+                    Selecciona uno o varios documentos vigentes, elige un tipo
+                    de entregable y pulsa <strong>Generar entregable</strong>{" "}
+                    para ver aquí el resultado formateado.
+                  </p>
+                </div>
               )}
+
               <div className="settings-ai-actions">
                 <Button
                   type="button"
@@ -471,11 +612,12 @@ export function StudioPage({ onNavigate }: PageProps) {
         ) : (
           <div className="settings-ai-grid">
             <section className="settings-ai-card">
-              <h2>Artefactos guardados ({artifacts.length})</h2>
+              <h2>Mis entregables guardados ({artifacts.length})</h2>
               {artifacts.length === 0 ? (
                 <p className="settings-ai-meta">
-                  Aún no has guardado artefactos persistidos en{" "}
-                  <code>studio.artifacts</code>.
+                  Aún no has guardado entregables. Crea uno en la pestaña{" "}
+                  <strong>Crear entregable</strong> y pulsa{" "}
+                  <strong>Guardar entregable</strong>.
                 </p>
               ) : (
                 <ul className="ui-list">
@@ -489,21 +631,23 @@ export function StudioPage({ onNavigate }: PageProps) {
                       }
                     >
                       <strong>{art.title}</strong> —{" "}
-                      <code>{art.template_id}</code> (v{art.version},{" "}
-                      <strong>{art.status}</strong>)
+                      <span>
+                        {TEMPLATE_LABELS[art.template_id] || art.template_id}
+                      </span>{" "}
+                      (v{art.version})
                     </li>
                   ))}
                 </ul>
               )}
               {jobs.length > 0 && (
                 <>
-                  <h3>Trabajos recientes</h3>
+                  <h3>Procesos recientes</h3>
                   <ul className="ui-list">
                     {jobs.map((job) => (
                       <li key={job.job_id} className="ui-toolbar-row">
                         <span>
-                          <code>{job.template_id}</code> — {job.status} (
-                          {job.step})
+                          {TEMPLATE_LABELS[job.template_id] || job.template_id}{" "}
+                          — {job.status}
                         </span>
                         {(job.status === "PENDING" ||
                           job.status === "RUNNING") && (
