@@ -24,15 +24,14 @@ async function withViteServer(run) {
   }
 }
 
-test("Fase 1.1: QUICK_PROMPTS exposes 6 editable task cards compatible with starter chat flow", async () => {
+test("Fase 1.1: QUICK_PROMPTS exposes 4 editable quick-start capsules compatible with starter chat flow", async () => {
   await withViteServer(async (server) => {
     const mod = await server.ssrLoadModule(
       "/src/features/chat/config/quickPrompts.ts",
     );
     const items = mod.QUICK_PROMPTS;
     assert.ok(Array.isArray(items));
-    assert.ok(items.length >= 4 && items.length <= 6);
-    assert.equal(items.length, 6);
+    assert.equal(items.length, 4);
 
     const summary = items.find((item) => item.id === "summary");
     assert.ok(summary);

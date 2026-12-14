@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 
 import { env } from "@/app/config/env.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
+import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import { useConversations } from "@/features/conversations/hooks/useConversations.ts";
 import { openGoogleDrivePicker } from "@/features/google-drive-import/google-picker.ts";
@@ -37,13 +38,20 @@ export function ApplicationsPage({
     logout,
     storageScope,
   } = useAuthContext();
+  const sharedConversations = useConversationsContext();
+  const fallbackConversations = useConversations(
+    storageScope,
+    sharedConversations ? null : conversationClient,
+    null,
+    !sharedConversations,
+  );
   const {
     activeConversation,
     conversations,
     createNewConversation,
     deleteConversation,
     setActiveId,
-  } = useConversations(storageScope, conversationClient);
+  } = sharedConversations || fallbackConversations;
   const [sidebarOpen, setSidebarOpen] = useSidebarState();
   const drive = useDriveConnection(googleDriveImportClient, profileSessionKey);
   const connection = drive.connection;
@@ -113,6 +121,8 @@ export function ApplicationsPage({
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle="Aplicaciones"
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           activeConversation={activeConversation}

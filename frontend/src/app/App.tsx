@@ -1,15 +1,23 @@
 import {
-  hasTenantPermission,
-  isTenantAdmin,
-} from "@/entities/auth/model/auth.user";
+  ConversationsProvider,
+  useConversationsContext,
+} from "@/app/providers/ConversationsProvider.tsx";
+import {
+  UiCapabilitiesProvider,
+  useUiCapabilities,
+} from "@/app/providers/UiCapabilitiesProvider.tsx";
 import { LoginPage } from "@/pages/LoginPage/LoginPage.tsx";
 import { ErrorBoundary } from "@/shared/components/ErrorBoundary.tsx";
 import { PageState } from "@/shared/components/PageState.tsx";
 import { CommandPalette } from "@/widgets/CommandPalette/CommandPalette.tsx";
+import { QuickGuideModal } from "@/widgets/QuickGuideModal/QuickGuideModal.tsx";
+import { ShortcutsModal } from "@/widgets/ShortcutsModal/ShortcutsModal.tsx";
+import { Eye } from "lucide-react";
 import { lazy, Suspense, useEffect } from "react";
 import { useAuthContext } from "./providers/AuthProvider";
 import { appRoutes } from "./router/routes";
 import { useAppRouter } from "./router/useAppRouter.ts";
+
 const ApplicationsPage = lazy(() =>
   import("@/pages/ApplicationsPage/ApplicationsPage.tsx").then((module) => ({
     default: module.ApplicationsPage,
@@ -54,38 +62,14 @@ const AuditLogsPage = lazy(() =>
 export function App() {
   return (
     <Suspense fallback={<PageState title="Cargando página…" loading />}>
-      <AppContent />
+      <AppGate />
     </Suspense>
   );
 }
 
-function AppContent() {
-  const { currentUser, isAuthenticated } = useAuthContext();
+function AppGate() {
+  const { isAuthenticated } = useAuthContext();
   const { route, navigate } = useAppRouter();
-  const canUseChat =
-    currentUser?.isSuperuser || hasTenantPermission(currentUser, "use_chat");
-  const canUseIntegrations =
-    currentUser?.isSuperuser ||
-    hasTenantPermission(currentUser, "use_google_drive") ||
-    hasTenantPermission(currentUser, "use_sharepoint");
-  const canAdmin = isTenantAdmin(currentUser);
-  const canManageAiSettings =
-    currentUser?.isSuperuser ||
-    hasTenantPermission(currentUser, "manage_ai_settings");
-  const denied =
-    (route === appRoutes.chat && !canUseChat) ||
-    ((route === appRoutes.applications ||
-      route === appRoutes.googleDriveApplication) &&
-      !canUseIntegrations) ||
-    (route === appRoutes.admin && !canAdmin) ||
-    (route === appRoutes.auditLogs && !canAdmin) ||
-    (route === appRoutes.settingsAi && !canManageAiSettings);
-
-  useEffect(() => {
-    if (isAuthenticated && denied) {
-      navigate(appRoutes.documents, true);
-    }
-  }, [isAuthenticated, denied, navigate]);
 
   useEffect(() => {
     if (isAuthenticated && route === appRoutes.login) {
@@ -96,6 +80,53 @@ function AppContent() {
   }, [isAuthenticated, route, navigate]);
 
   if (!isAuthenticated) return <LoginPage />;
+
+  return (
+    <UiCapabilitiesProvider>
+      <ConversationsProvider>
+        <AuthenticatedApp route={route} navigate={navigate} />
+      </ConversationsProvider>
+    </UiCapabilitiesProvider>
+  );
+}
+
+function AuthenticatedApp({
+  route,
+  navigate,
+}: {
+  route: string;
+  navigate: (nextRoute: string, replace?: boolean) => void;
+}) {
+  const capabilities = useUiCapabilities();
+  const conversationsContext = useConversationsContext();
+  const { canUseChat, canUseIntegrations, canAdmin, canManageAiSettings } =
+    capabilities;
+
+  const denied =
+    (route === appRoutes.chat && !canUseChat) ||
+    ((route === appRoutes.applications ||
+      route === appRoutes.googleDriveApplication) &&
+      !canUseIntegrations) ||
+    (route === appRoutes.admin && !canAdmin) ||
+    (route === appRoutes.auditLogs && !canAdmin) ||
+    (route === appRoutes.settingsAi && !canManageAiSettings);
+
+  useEffect(() => {
+    if (denied) {
+      navigate(canUseChat ? appRoutes.chat : appRoutes.documents, true);
+    }
+  }, [denied, canUseChat, navigate]);
+
+  useEffect(() => {
+    const onQuickNewChat = () => {
+      if (!canUseChat) return;
+      void conversationsContext?.createNewConversation();
+      navigate(appRoutes.chat);
+    };
+    window.addEventListener("krondocs:quick-new-chat", onQuickNewChat);
+    return () =>
+      window.removeEventListener("krondocs:quick-new-chat", onQuickNewChat);
+  }, [canUseChat, conversationsContext, navigate]);
 
   if (denied) return null;
 
@@ -129,7 +160,26 @@ function AppContent() {
 
   return (
     <ErrorBoundary resetKey={route}>
-      {pageNode}
+      <div
+        className={`app-shell-frame ${capabilities.simulatingUserView ? "has-simulation-ribbon" : ""}`.trim()}
+      >
+        {capabilities.simulatingUserView && (
+          <div className="simulation-ribbon" role="status" aria-live="polite">
+            <span className="simulation-ribbon-copy">
+              <Eye size={14} aria-hidden="true" />
+              <span>Viendo como: Usuario estándar</span>
+            </span>
+            <button
+              type="button"
+              className="simulation-ribbon-exit"
+              onClick={capabilities.exitUserViewSimulation}
+            >
+              Volver a vista administrador
+            </button>
+          </div>
+        )}
+        {pageNode}
+      </div>
       <CommandPalette
         onNavigate={navigate}
         canUseChat={Boolean(canUseChat)}
@@ -137,6 +187,8 @@ function AppContent() {
         canAdmin={Boolean(canAdmin)}
         canManageAiSettings={Boolean(canManageAiSettings)}
       />
+      <ShortcutsModal />
+      <QuickGuideModal />
     </ErrorBoundary>
   );
 }

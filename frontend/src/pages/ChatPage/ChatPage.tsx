@@ -1,4 +1,8 @@
+import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
+import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
+import { appRoutes } from "@/app/router/routes.ts";
 import type { PageProps } from "@/app/router/useAppRouter.ts";
+import { hasRealConversationMessages } from "@/entities/conversation/model/conversation.factory.ts";
 import type { Message } from "@/entities/conversation/model/types.ts";
 import {
   formatLifecycleLabel,
@@ -6,23 +10,12 @@ import {
   isNonActiveLifecycle,
   lifecycleBadgeClass,
 } from "@/entities/document/lib/lifecycle.ts";
-import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
-import {
-  AlertTriangle,
-  FileDown,
-  Layers,
-  MessageSquare,
-  X,
-} from "lucide-react";
-import { useEffect, useState } from "react";
-
-import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
-import { appRoutes } from "@/app/router/routes.ts";
 import { AgentHistoryList } from "@/features/agents/components/AgentHistoryList.tsx";
 import { AgentModeSelector } from "@/features/agents/components/AgentModeSelector.tsx";
 import { AgentRunPanel } from "@/features/agents/components/AgentRunPanel.tsx";
 import { useAgentExecution } from "@/features/agents/hooks/useAgentExecution.ts";
 import { useChat } from "@/features/chat/hooks/useChat.ts";
+import { buildPersonalizedGreeting } from "@/features/chat/lib/greeting.ts";
 import { useConversations } from "@/features/conversations/hooks/useConversations.ts";
 import { ExportHistory } from "@/features/document-export/ExportHistory.tsx";
 import { useExports } from "@/features/document-export/useExports.ts";
@@ -31,10 +24,21 @@ import { useTransfers } from "@/features/transfers/hooks/useTransfers.ts";
 import { TransferModal } from "@/shared/components/TransferModal/TransferModal.tsx";
 import { TransferWarning } from "@/shared/components/TransferModal/TransferWarning.tsx";
 import { useScrollToBottom } from "@/shared/hooks/useScrollToBottom.ts";
+import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
 import { AppShell } from "@/shared/layouts/AppShell.tsx";
 import { ChatComposer } from "@/widgets/ChatComposer/ChatComposer.tsx";
 import { ChatMessages } from "@/widgets/ChatMessages/ChatMessages.tsx";
 import { Sidebar } from "@/widgets/Sidebar/Sidebar.tsx";
+import {
+  AlertTriangle,
+  ChevronDown,
+  FileDown,
+  FileSearch,
+  Layers,
+  MessageSquare,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export function ChatPage({ onNavigate }: PageProps) {
   const {
@@ -47,11 +51,15 @@ export function ChatPage({ onNavigate }: PageProps) {
     documentSearchClient,
     documentTransferClient,
     logout,
+    profile,
     storageScope,
   } = useAuthContext();
   const [sidebarOpen, setSidebarOpen] = useSidebarState();
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const scopeMenuRef = useRef<HTMLDivElement>(null);
+
   const {
     agentCapabilities,
     agentTemplates,
@@ -78,15 +86,20 @@ export function ChatPage({ onNavigate }: PageProps) {
   } = useAgentExecution(agentClient);
 
   const transfers = useTransfers(documentTransferClient);
-  const conversationsState = useConversations(
+  const sharedConversations = useConversationsContext();
+  const fallbackConversations = useConversations(
     storageScope,
-    conversationClient,
-    documentSearchClient,
+    sharedConversations ? null : conversationClient,
+    sharedConversations ? null : documentSearchClient,
+    !sharedConversations,
   );
+  const conversationsState = sharedConversations || fallbackConversations;
+
   const {
     activeConversation,
     conversations,
     setActiveId,
+    ensurePersistedConversation,
     addMessage,
     createNewConversation,
     deleteConversation,
@@ -102,6 +115,7 @@ export function ChatPage({ onNavigate }: PageProps) {
     chatClient,
     documentClient,
     activeConversation,
+    ensurePersistedConversation,
     addMessage,
     setSelectedDocuments,
     selectedFile: documentUpload.selectedFile,
@@ -109,15 +123,11 @@ export function ChatPage({ onNavigate }: PageProps) {
     transfers,
   });
 
-  const isStarterState =
-    !activeConversation?.historyBefore &&
-    (!activeConversation?.messages?.length ||
-      (activeConversation.messages.length === 1 &&
-        activeConversation.messages[0]?.role === "assistant" &&
-        (activeConversation.messages[0].content?.startsWith("Soy KronDocs.") ||
-          activeConversation.messages[0].content?.startsWith(
-            "Soy Blandskron Documental.",
-          ))));
+  const isStarterState = !hasRealConversationMessages(activeConversation);
+  const greeting = useMemo(
+    () => buildPersonalizedGreeting(currentUser, profile),
+    [currentUser, profile],
+  );
   const latestMessage = activeConversation?.messages?.at(-1);
   const messagesRef = useScrollToBottom({
     conversationId: activeConversation.id,
@@ -135,6 +145,17 @@ export function ChatPage({ onNavigate }: PageProps) {
     return () =>
       window.removeEventListener("blandskron:open-transfers", openTransfers);
   }, []);
+
+  useEffect(() => {
+    if (!scopeMenuOpen) return;
+    function handleOutside(event: MouseEvent) {
+      if (!scopeMenuRef.current?.contains(event.target as Node)) {
+        setScopeMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [scopeMenuOpen]);
 
   async function handleNewConversation() {
     await createNewConversation();
@@ -193,10 +214,177 @@ export function ChatPage({ onNavigate }: PageProps) {
     });
   }
 
+  const selectedDocs = activeConversation?.selectedDocuments || [];
+  const nonActiveDocs = selectedDocs.filter((doc) =>
+    isNonActiveLifecycle(doc.lifecycleStatus),
+  );
+
+  const scopeControl = (
+    <div className="composer-scope-wrap">
+      <div className="chat-scope-bar">
+        {selectedDocs.length > 0 ? (
+          <>
+            <span className="chat-scope-label">
+              <Layers size={13} aria-hidden="true" />
+              <span>Buscando en ({selectedDocs.length}):</span>
+            </span>
+            <div className="chat-scope-chips" role="list">
+              {selectedDocs.map((doc) => (
+                <span
+                  key={doc.documentId}
+                  className={`selected-documents-chip ${isNonActiveLifecycle(doc.lifecycleStatus) ? "is-non-active" : ""}`.trim()}
+                  role="listitem"
+                  title={`${doc.filename} (${formatVersionBadge(doc.versionNumber, doc.lifecycleStatus)})`}
+                >
+                  <span className="selected-documents-chip-name">
+                    {doc.filename}
+                  </span>
+                  <span
+                    className={`selected-documents-chip-version ${lifecycleBadgeClass(doc.lifecycleStatus)}`}
+                  >
+                    {formatVersionBadge(doc.versionNumber, doc.lifecycleStatus)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedDocuments(
+                        selectedDocs.filter(
+                          (item) => item.documentId !== doc.documentId,
+                        ),
+                      )
+                    }
+                    aria-label={`Quitar ${doc.filename} del chat`}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="chat-scope-actions">
+              {onNavigate ? (
+                <button
+                  type="button"
+                  className="chat-scope-reset-btn"
+                  onClick={() => onNavigate(appRoutes.documents)}
+                >
+                  Añadir
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="chat-scope-reset-btn"
+                onClick={() => setSelectedDocuments([])}
+              >
+                Todos los vigentes
+              </button>
+            </div>
+          </>
+        ) : (
+          <div
+            className="chat-scope-dropdown-wrap"
+            ref={scopeMenuRef}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setScopeMenuOpen(false);
+            }}
+          >
+            <button
+              type="button"
+              className="chat-scope-pill chat-scope-pill--all chat-scope-trigger"
+              aria-expanded={scopeMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setScopeMenuOpen((prev) => !prev)}
+            >
+              <Layers size={13} aria-hidden="true" />
+              <span>Todos los documentos vigentes</span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+            {scopeMenuOpen && (
+              <div className="chat-scope-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="chat-scope-menu-item active"
+                  onClick={() => setScopeMenuOpen(false)}
+                >
+                  <Layers size={14} aria-hidden="true" />
+                  <span>
+                    <strong>Todos los documentos vigentes</strong>
+                    <small>
+                      Consulta automática sobre versiones activas autorizadas
+                    </small>
+                  </span>
+                </button>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chat-scope-menu-item"
+                    onClick={() => {
+                      setScopeMenuOpen(false);
+                      onNavigate(appRoutes.documents);
+                    }}
+                  >
+                    <FileSearch size={14} aria-hidden="true" />
+                    <span>
+                      <strong>Elegir archivos específicos…</strong>
+                      <small>
+                        Abre Documentos para fijar uno o varios archivos
+                      </small>
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {nonActiveDocs.length > 0 ? (
+        <div className="chat-lifecycle-warning" role="status">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            Estás consultando documentos no vigentes (
+            {nonActiveDocs
+              .map(
+                (doc) =>
+                  `${doc.filename} · ${formatLifecycleLabel(doc.lifecycleStatus)}`,
+              )
+              .join(", ")}
+            ) para revisión o auditoría. En modo «Todos los documentos vigentes»
+            el chat consulta únicamente versiones vigentes.
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const composerElement = (
+    <ChatComposer
+      fileInputRef={documentUpload.fileInputRef}
+      isBusy={chat.isBusy || agentBusy}
+      onClearFile={documentUpload.clearSelectedFile}
+      onFileChange={documentUpload.handleFileChange}
+      onOpenFilePicker={documentUpload.openFilePicker}
+      onQuestionChange={chat.setQuestion}
+      onSubmit={handleComposerSubmit}
+      onUploadOnly={chat.uploadOnly}
+      question={chat.question}
+      scopeControl={scopeControl}
+      selectedFile={documentUpload.selectedFile}
+      isStarterState={isStarterState}
+      onDictate={(transcript) =>
+        chat.setQuestion((prev) => prev + (prev ? " " : "") + transcript)
+      }
+    />
+  );
+
   return (
     <AppShell
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
+      pageTitle={
+        isStarterState ? "Chat" : activeConversation?.title || "Conversación"
+      }
+      onNavigate={onNavigate}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}
@@ -233,106 +421,31 @@ export function ChatPage({ onNavigate }: PageProps) {
                 : activeConversation?.title || "Conversación"}
             </span>
           </div>
-          <button
-            type="button"
-            className="export-history-trigger"
-            onClick={() => {
-              setExportsOpen(true);
-              pdfExports.controller.refresh();
-            }}
-          >
-            <FileDown size={16} aria-hidden="true" />
-            Mis PDFs
-          </button>
-          <AgentModeSelector
-            mode={executionMode}
-            capabilities={agentCapabilities}
-            templates={agentTemplates}
-            selectedTemplateId={selectedTemplateId}
-            onModeChange={setExecutionMode}
-            onTemplateChange={setSelectedTemplateId}
-          />
-          <div className="chat-scope-bar">
-            {activeConversation?.selectedDocuments?.length > 0 ? (
-              <>
-                <span className="chat-scope-label">
-                  <Layers size={13} aria-hidden="true" />
-                  <span>
-                    Buscando en ({activeConversation.selectedDocuments.length}):
-                  </span>
-                </span>
-                <div className="chat-scope-chips" role="list">
-                  {activeConversation.selectedDocuments.map((doc) => (
-                    <span
-                      key={doc.documentId}
-                      className={`selected-documents-chip ${isNonActiveLifecycle(doc.lifecycleStatus) ? "is-non-active" : ""}`.trim()}
-                      role="listitem"
-                      title={`${doc.filename} (${formatVersionBadge(doc.versionNumber, doc.lifecycleStatus)})`}
-                    >
-                      <span className="selected-documents-chip-name">
-                        {doc.filename}
-                      </span>
-                      <span
-                        className={`selected-documents-chip-version ${lifecycleBadgeClass(doc.lifecycleStatus)}`}
-                      >
-                        {formatVersionBadge(
-                          doc.versionNumber,
-                          doc.lifecycleStatus,
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedDocuments(
-                            activeConversation.selectedDocuments.filter(
-                              (item) => item.documentId !== doc.documentId,
-                            ),
-                          )
-                        }
-                        aria-label={`Quitar ${doc.filename} del chat`}
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="chat-scope-reset-btn"
-                  onClick={() => setSelectedDocuments([])}
-                >
-                  Todos los documentos
-                </button>
-              </>
-            ) : (
-              <span className="chat-scope-pill chat-scope-pill--all">
-                <Layers size={13} aria-hidden="true" />
-                <span>Buscando en: Todos los documentos vigentes</span>
-              </span>
-            )}
+          <div className="chat-header-actions">
+            <button
+              type="button"
+              className="export-history-trigger"
+              onClick={() => {
+                setExportsOpen(true);
+                pdfExports.controller.refresh();
+              }}
+            >
+              <FileDown size={16} aria-hidden="true" />
+              Exportaciones
+            </button>
+            <AgentModeSelector
+              mode={executionMode}
+              capabilities={agentCapabilities}
+              templates={agentTemplates}
+              selectedTemplateId={selectedTemplateId}
+              onModeChange={setExecutionMode}
+              onTemplateChange={setSelectedTemplateId}
+            />
           </div>
-          {activeConversation?.selectedDocuments?.some((doc) =>
-            isNonActiveLifecycle(doc.lifecycleStatus),
-          ) ? (
-            <div className="chat-lifecycle-warning" role="status">
-              <AlertTriangle size={14} aria-hidden="true" />
-              <span>
-                Estás consultando documentos no vigentes (
-                {activeConversation.selectedDocuments
-                  .filter((doc) => isNonActiveLifecycle(doc.lifecycleStatus))
-                  .map(
-                    (doc) =>
-                      `${doc.filename} · ${formatLifecycleLabel(doc.lifecycleStatus)}`,
-                  )
-                  .join(", ")}
-                ) para revisión o auditoría. En modo «Todos los documentos» el
-                chat consulta únicamente versiones vigentes.
-              </span>
-            </div>
-          ) : null}
         </header>
 
         <ChatMessages
+          greeting={greeting}
           onPrompt={chat.setQuestion}
           conversations={conversations}
           messages={activeConversation?.messages || []}
@@ -342,6 +455,7 @@ export function ChatPage({ onNavigate }: PageProps) {
           onLoadOlderMessages={loadOlderMessages}
           onExportMessagePdf={handleExportMessagePdf}
           pdfExportState={pdfExports}
+          starterComposer={isStarterState ? composerElement : undefined}
           isBusy={chat.isBusy}
           syncError={syncError}
           messagesRef={messagesRef}
@@ -376,22 +490,7 @@ export function ChatPage({ onNavigate }: PageProps) {
           onDismiss={dismissRun}
         />
 
-        <ChatComposer
-          fileInputRef={documentUpload.fileInputRef}
-          isBusy={chat.isBusy || agentBusy}
-          onClearFile={documentUpload.clearSelectedFile}
-          onFileChange={documentUpload.handleFileChange}
-          onOpenFilePicker={documentUpload.openFilePicker}
-          onQuestionChange={chat.setQuestion}
-          onSubmit={handleComposerSubmit}
-          onUploadOnly={chat.uploadOnly}
-          question={chat.question}
-          selectedFile={documentUpload.selectedFile}
-          isStarterState={isStarterState}
-          onDictate={(transcript) =>
-            chat.setQuestion((prev) => prev + (prev ? " " : "") + transcript)
-          }
-        />
+        {!isStarterState ? composerElement : null}
 
         <TransferWarning
           warning={transfers.warning}

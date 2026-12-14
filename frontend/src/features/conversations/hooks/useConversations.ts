@@ -5,10 +5,10 @@ import type {
 import type { DocumentItem } from "@/entities/document/model/types.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { toError } from "@/shared/lib/errors.ts";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  createConversation,
+  createDraftConversation,
   DEFAULT_CONVERSATION_TITLE,
 } from "@/entities/conversation/model/conversation.factory";
 import {
@@ -26,6 +26,7 @@ import {
   removeRemoteConversationDocument,
   updateRemoteConversation,
 } from "@/features/conversations/api/conversations.api";
+import { isVisibleRecentConversation } from "@/features/conversations/lib/groupConversations.ts";
 import { buildChatSelection } from "@/features/document-search/api/document-search.api";
 import { buildConversationTitle } from "@/shared/utils/text.ts";
 
@@ -93,11 +94,19 @@ export function useConversations(
   scope: string,
   conversationClient: MaybeClient = null,
   documentSearchClient: MaybeClient = null,
+  enabled = true,
 ) {
-  const [conversations, setConversations] = useState(() =>
-    loadConversations(scope),
+  const [conversations, setConversations] = useState<Conversation[]>(() =>
+    enabled && scope ? loadConversations(scope) : [],
   );
-  const [activeId, setActiveId] = useState(() => conversations[0]?.id);
+  const [draftConversation, setDraftConversation] = useState<Conversation>(() =>
+    createDraftConversation(),
+  );
+  const [activeId, setActiveId] = useState<string | null>(() => {
+    if (!enabled || !scope) return null;
+    const initial = loadConversations(scope);
+    return initial.find(isVisibleRecentConversation)?.id || null;
+  });
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [historyRequest, setHistoryRequest] = useState<{
@@ -106,24 +115,54 @@ export function useConversations(
     error?: string;
   } | null>(null);
 
-  const activeConversation = useMemo(
-    () =>
-      conversations.find((item) => item.id === activeId) || conversations[0],
-    [activeId, conversations],
-  );
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+  const draftRef = useRef(draftConversation);
+  draftRef.current = draftConversation;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  const pendingMaterializeRef = useRef<Promise<Conversation> | null>(null);
 
-  useEffect(() => {
-    saveConversations(conversations, scope);
-  }, [conversations, scope]);
+  const activeConversation = useMemo(() => {
+    if (activeId) {
+      const found = conversations.find((item) => item.id === activeId);
+      if (found) return found;
+    }
+    return draftConversation;
+  }, [activeId, conversations, draftConversation]);
 
+  const activeConversationRef = useRef(activeConversation);
+  activeConversationRef.current = activeConversation;
+
+  // Reset cleanly on logout, user switch, or tenant switch
   useEffect(() => {
+    pendingMaterializeRef.current = null;
+    setSyncError("");
+    setHistoryRequest(null);
+    const freshDraft = createDraftConversation();
+    setDraftConversation(freshDraft);
+
+    if (!enabled || !scope) {
+      setConversations([]);
+      setActiveId(null);
+      return;
+    }
+
     const nextConversations = loadConversations(scope);
     setConversations(nextConversations);
-    setActiveId(nextConversations[0]?.id);
-  }, [scope]);
+    setActiveId(
+      nextConversations.find(isVisibleRecentConversation)?.id || null,
+    );
+  }, [enabled, scope]);
 
   useEffect(() => {
-    if (!conversationClient) return;
+    if (enabled && scope) {
+      saveConversations(conversations, scope);
+    }
+  }, [conversations, enabled, scope]);
+
+  useEffect(() => {
+    if (!enabled || !conversationClient || !scope) return;
 
     let isMounted = true;
 
@@ -143,21 +182,6 @@ export function useConversations(
 
         let remoteConversations =
           await listHydratedConversations(conversationClient);
-
-        if (!remoteConversations.length) {
-          const remote = await createRemoteConversation(conversationClient);
-          remoteConversations = [
-            {
-              id: remote.conversation_id,
-              title: remote.title || DEFAULT_CONVERSATION_TITLE,
-              updatedAt: remote.updated_at
-                ? new Date(remote.updated_at).getTime()
-                : Date.now(),
-              selectedDocuments: [],
-              messages: [],
-            },
-          ];
-        }
 
         remoteConversations = applyResolvedDocumentMetadata(
           remoteConversations,
@@ -207,12 +231,19 @@ export function useConversations(
 
         if (!isMounted) return;
         setConversations(remoteConversations);
-        setActiveId(
-          (current) =>
-            remoteConversations.find(
-              (conversation) => conversation.id === current,
-            )?.id || remoteConversations[0]?.id,
-        );
+        setActiveId((current) => {
+          if (current === draftRef.current.id) return null;
+          if (
+            current &&
+            remoteConversations.some((item) => item.id === current)
+          ) {
+            return current;
+          }
+          const firstReal =
+            remoteConversations.find(isVisibleRecentConversation) ||
+            remoteConversations[0];
+          return firstReal?.id || null;
+        });
         saveConversations(remoteConversations, scope);
       } catch (caughtError) {
         const requestError = toError(caughtError);
@@ -222,87 +253,241 @@ export function useConversations(
       }
     }
 
-    loadRemoteConversations();
+    void loadRemoteConversations();
 
     return () => {
       isMounted = false;
     };
-  }, [conversationClient, documentSearchClient, scope]);
+  }, [conversationClient, documentSearchClient, enabled, scope]);
 
-  function updateConversation(
-    id: string,
-    updater: (conversation: Conversation) => Conversation,
-  ) {
-    setConversations((current) => {
-      const next = current.map((conversation) => {
-        if (conversation.id !== id) return conversation;
-        const updated = updater(conversation);
-        return { ...updated, updatedAt: Date.now() };
+  const updatePersistedConversation = useCallback(
+    (id: string, updater: (conversation: Conversation) => Conversation) => {
+      setConversations((current) => {
+        const next = current.map((conversation) => {
+          if (conversation.id !== id) return conversation;
+          const updated = updater(conversation);
+          return { ...updated, updatedAt: Date.now() };
+        });
+        if (enabled && scope) saveConversations(next, scope);
+        return next;
       });
-      saveConversations(next, scope);
-      return next;
-    });
-  }
+    },
+    [enabled, scope],
+  );
 
-  function addMessage(message: Message) {
-    const conversationId = activeConversation.id;
-    const optimisticMessage = message.id
-      ? message
-      : {
-          ...message,
-          id: `local-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
-        };
-    const nextTitle =
-      activeConversation.title === DEFAULT_CONVERSATION_TITLE &&
-      optimisticMessage.role === "user"
-        ? buildConversationTitle(
-            optimisticMessage.content,
-            DEFAULT_CONVERSATION_TITLE,
-          )
-        : activeConversation.title;
-
-    updateConversation(activeConversation.id, (conversation) => ({
-      ...conversation,
-      title: nextTitle,
-      messages: [...conversation.messages, optimisticMessage],
-    }));
-
-    if (conversationClient) {
-      addRemoteMessage(conversationClient, conversationId, optimisticMessage)
-        .then((remoteMessage) => {
-          updateConversation(conversationId, (conversation) => ({
-            ...conversation,
-            messages: conversation.messages.map((item) =>
-              item.id === optimisticMessage.id
-                ? { ...optimisticMessage, ...remoteMessage }
-                : item,
-            ),
-          }));
-        })
-        .catch((requestError) => {
-          setSyncError(requestError.message);
-        });
-
-      if (nextTitle !== activeConversation.title) {
-        updateRemoteConversation(conversationClient, conversationId, {
-          title: nextTitle,
-        }).catch((requestError) => {
-          setSyncError(requestError.message);
-        });
+  const ensurePersistedConversation = useCallback(
+    async (seedTitle?: string): Promise<Conversation> => {
+      const current = activeConversationRef.current;
+      if (current && !current.isDraft) {
+        return current;
       }
-    }
-  }
+      if (pendingMaterializeRef.current) {
+        return pendingMaterializeRef.current;
+      }
 
-  async function loadOlderMessages() {
-    const { id, historyBefore } = activeConversation || {};
-    if (!conversationClient || !historyBefore || historyRequest?.pending)
+      const work = (async () => {
+        const draft = draftRef.current;
+        const resolvedTitle = seedTitle
+          ? buildConversationTitle(seedTitle, DEFAULT_CONVERSATION_TITLE)
+          : draft.title || DEFAULT_CONVERSATION_TITLE;
+        let persisted: Conversation = {
+          ...draft,
+          id: `local-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
+          title: resolvedTitle,
+          updatedAt: Date.now(),
+          isDraft: false,
+        };
+
+        if (enabled && conversationClient) {
+          try {
+            const remote = await createRemoteConversation(
+              conversationClient,
+              resolvedTitle,
+            );
+            persisted = {
+              id: remote.conversation_id,
+              title: remote.title || resolvedTitle,
+              updatedAt: remote.updated_at
+                ? new Date(remote.updated_at).getTime()
+                : Date.now(),
+              selectedDocuments: draft.selectedDocuments || [],
+              messages: draft.messages || [],
+              isDraft: false,
+            };
+
+            if (persisted.selectedDocuments.length > 0) {
+              await Promise.allSettled(
+                persisted.selectedDocuments.map((doc) =>
+                  addRemoteConversationDocument(
+                    conversationClient,
+                    persisted.id,
+                    doc.documentId,
+                  ),
+                ),
+              );
+            }
+          } catch (caughtError) {
+            setSyncError(toError(caughtError).message);
+          }
+        }
+
+        setConversations((prev) => {
+          const next = [
+            persisted,
+            ...prev.filter((c) => c.id !== persisted.id),
+          ];
+          if (enabled && scope) saveConversations(next, scope);
+          return next;
+        });
+        setActiveId(persisted.id);
+        activeIdRef.current = persisted.id;
+        activeConversationRef.current = persisted;
+        setDraftConversation(createDraftConversation());
+        return persisted;
+      })();
+
+      pendingMaterializeRef.current = work;
+      try {
+        return await work;
+      } finally {
+        pendingMaterializeRef.current = null;
+      }
+    },
+    [conversationClient, enabled, scope],
+  );
+
+  const addMessage = useCallback(
+    (message: Message, explicitConversationId?: string) => {
+      const target =
+        (explicitConversationId
+          ? conversationsRef.current.find(
+              (c) => c.id === explicitConversationId,
+            )
+          : null) || activeConversationRef.current;
+
+      const optimisticMessage: Message = message.id
+        ? message
+        : {
+            ...message,
+            id: `local-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`,
+          };
+
+      // If still on a local draft, materialize first then persist the message
+      if (!target || target.isDraft) {
+        const seedTitle =
+          optimisticMessage.role === "user"
+            ? optimisticMessage.content
+            : undefined;
+        setDraftConversation((prev) => ({
+          ...prev,
+          title: seedTitle
+            ? buildConversationTitle(seedTitle, DEFAULT_CONVERSATION_TITLE)
+            : prev.title,
+          messages: [...prev.messages, optimisticMessage],
+          updatedAt: Date.now(),
+        }));
+        void ensurePersistedConversation(seedTitle).then((persisted) => {
+          updatePersistedConversation(persisted.id, (conversation) => {
+            const exists = conversation.messages.some(
+              (item) => item.id === optimisticMessage.id,
+            );
+            return exists
+              ? conversation
+              : {
+                  ...conversation,
+                  messages: [...conversation.messages, optimisticMessage],
+                };
+          });
+          if (enabled && conversationClient) {
+            addRemoteMessage(
+              conversationClient,
+              persisted.id,
+              optimisticMessage,
+            )
+              .then((remoteMessage) => {
+                updatePersistedConversation(persisted.id, (conversation) => ({
+                  ...conversation,
+                  messages: conversation.messages.map((item) =>
+                    item.id === optimisticMessage.id
+                      ? { ...optimisticMessage, ...remoteMessage }
+                      : item,
+                  ),
+                }));
+              })
+              .catch((requestError) => {
+                setSyncError(toError(requestError).message);
+              });
+          }
+        });
+        return;
+      }
+
+      const conversationId = target.id;
+      const nextTitle =
+        target.title === DEFAULT_CONVERSATION_TITLE &&
+        optimisticMessage.role === "user"
+          ? buildConversationTitle(
+              optimisticMessage.content,
+              DEFAULT_CONVERSATION_TITLE,
+            )
+          : target.title;
+
+      updatePersistedConversation(conversationId, (conversation) => ({
+        ...conversation,
+        title: nextTitle,
+        messages: [...conversation.messages, optimisticMessage],
+      }));
+
+      if (enabled && conversationClient) {
+        addRemoteMessage(conversationClient, conversationId, optimisticMessage)
+          .then((remoteMessage) => {
+            updatePersistedConversation(conversationId, (conversation) => ({
+              ...conversation,
+              messages: conversation.messages.map((item) =>
+                item.id === optimisticMessage.id
+                  ? { ...optimisticMessage, ...remoteMessage }
+                  : item,
+              ),
+            }));
+          })
+          .catch((requestError) => {
+            setSyncError(toError(requestError).message);
+          });
+
+        if (nextTitle !== target.title) {
+          updateRemoteConversation(conversationClient, conversationId, {
+            title: nextTitle,
+          }).catch((requestError) => {
+            setSyncError(toError(requestError).message);
+          });
+        }
+      }
+    },
+    [
+      conversationClient,
+      enabled,
+      ensurePersistedConversation,
+      updatePersistedConversation,
+    ],
+  );
+
+  const loadOlderMessages = useCallback(async () => {
+    const current = activeConversationRef.current;
+    const { id, historyBefore, isDraft } = current || {};
+    if (
+      !enabled ||
+      !conversationClient ||
+      !historyBefore ||
+      isDraft ||
+      historyRequest?.pending
+    )
       return;
 
     setHistoryRequest({ id, pending: true });
     try {
       const page = await listMessagePage(conversationClient, id, historyBefore);
-      setConversations((current) =>
-        current.map((conversation) => {
+      setConversations((items) =>
+        items.map((conversation) => {
           if (
             conversation.id !== id ||
             conversation.historyBefore !== historyBefore
@@ -326,111 +511,120 @@ export function useConversations(
       const requestError = toError(caughtError);
       setHistoryRequest({ id, pending: false, error: requestError.message });
     }
-  }
+  }, [conversationClient, enabled, historyRequest?.pending]);
 
-  async function createNewConversation() {
-    let conversation = createConversation();
+  // Starts a clean local draft WITHOUT persisting an empty "Nuevo chat" record to backend/Recientes
+  const createNewConversation = useCallback(async () => {
+    const freshDraft = createDraftConversation();
+    setDraftConversation(freshDraft);
+    draftRef.current = freshDraft;
+    setActiveId(null);
+    activeIdRef.current = null;
+    activeConversationRef.current = freshDraft;
+  }, []);
 
-    if (conversationClient) {
-      try {
-        const remote = await createRemoteConversation(conversationClient);
-        conversation = {
-          id: remote.conversation_id,
-          title: remote.title || DEFAULT_CONVERSATION_TITLE,
-          updatedAt: remote.updated_at
-            ? new Date(remote.updated_at).getTime()
-            : Date.now(),
-          selectedDocuments: [],
-          messages: [],
-        };
-      } catch (caughtError) {
-        const requestError = toError(caughtError);
-        setSyncError(requestError.message);
+  const setSelectedDocuments = useCallback(
+    async (documents: DocumentItem[]) => {
+      const normalizedDocuments = uniqueDocuments(documents);
+      const current = activeConversationRef.current;
+
+      if (!current || current.isDraft) {
+        setDraftConversation((prev) => ({
+          ...prev,
+          selectedDocuments: normalizedDocuments,
+          updatedAt: Date.now(),
+        }));
+        return;
       }
-    }
 
-    setConversations((current) => [conversation, ...current]);
-    setActiveId(conversation.id);
-  }
+      const previousDocumentIds = new Set(
+        (current.selectedDocuments || []).map(
+          (document) => document.documentId,
+        ),
+      );
+      const nextDocumentIds = new Set(
+        normalizedDocuments.map((document) => document.documentId),
+      );
 
-  async function setSelectedDocuments(documents: DocumentItem[]) {
-    const normalizedDocuments = uniqueDocuments(documents);
-    const previousDocumentIds = new Set(
-      (activeConversation.selectedDocuments || []).map(
-        (document) => document.documentId,
-      ),
-    );
-    const nextDocumentIds = new Set(
-      normalizedDocuments.map((document) => document.documentId),
-    );
+      updatePersistedConversation(current.id, (conversation) => ({
+        ...conversation,
+        selectedDocuments: normalizedDocuments,
+      }));
 
-    updateConversation(activeConversation.id, (conversation) => ({
-      ...conversation,
-      selectedDocuments: normalizedDocuments,
-    }));
-
-    if (conversationClient) {
-      const operations: Promise<unknown>[] = [
-        ...normalizedDocuments
-          .filter((document) => !previousDocumentIds.has(document.documentId))
-          .map((document) =>
-            addRemoteConversationDocument(
-              conversationClient,
-              activeConversation.id,
-              document.documentId,
+      if (enabled && conversationClient) {
+        const operations: Promise<unknown>[] = [
+          ...normalizedDocuments
+            .filter((document) => !previousDocumentIds.has(document.documentId))
+            .map((document) =>
+              addRemoteConversationDocument(
+                conversationClient,
+                current.id,
+                document.documentId,
+              ),
             ),
-          ),
-        ...[...previousDocumentIds]
-          .filter((documentId) => !nextDocumentIds.has(documentId))
-          .map((documentId) =>
-            removeRemoteConversationDocument(
-              conversationClient,
-              activeConversation.id,
-              documentId,
+          ...[...previousDocumentIds]
+            .filter((documentId) => !nextDocumentIds.has(documentId))
+            .map((documentId) =>
+              removeRemoteConversationDocument(
+                conversationClient,
+                current.id,
+                documentId,
+              ),
             ),
-          ),
-      ];
-      if (operations.length > 0) {
-        const settled = await Promise.allSettled(operations);
-        const firstRejected = settled.find(
-          (result): result is PromiseRejectedResult =>
-            result.status === "rejected",
-        );
-        if (firstRejected) {
-          setSyncError(toError(firstRejected.reason).message);
+        ];
+        if (operations.length > 0) {
+          const settled = await Promise.allSettled(operations);
+          const firstRejected = settled.find(
+            (result): result is PromiseRejectedResult =>
+              result.status === "rejected",
+          );
+          if (firstRejected) {
+            setSyncError(toError(firstRejected.reason).message);
+          }
         }
       }
-    }
-  }
+    },
+    [conversationClient, enabled, updatePersistedConversation],
+  );
 
-  function deleteConversation(id: string) {
-    setConversations((current) => {
-      const next = current.filter((conversation) => conversation.id !== id);
-
-      if (!next.length) {
-        const fresh = createConversation();
-        setActiveId(fresh.id);
-        return [fresh];
-      }
-
-      if (id === activeId) {
-        setActiveId(next[0].id);
-      }
-
-      return next;
-    });
-
-    if (conversationClient) {
-      deleteRemoteConversation(conversationClient, id).catch((requestError) => {
-        setSyncError(requestError.message);
+  // Deleting the active conversation returns cleanly to a fresh local draft without creating an empty remote row
+  const deleteConversation = useCallback(
+    (id: string) => {
+      const deletingActive = activeIdRef.current === id;
+      setConversations((current) => {
+        const next = current.filter((conversation) => conversation.id !== id);
+        if (enabled && scope) saveConversations(next, scope);
+        return next;
       });
-    }
-  }
+
+      if (deletingActive) {
+        const freshDraft = createDraftConversation();
+        setDraftConversation(freshDraft);
+        draftRef.current = freshDraft;
+        setActiveId(null);
+        activeIdRef.current = null;
+        activeConversationRef.current = freshDraft;
+      }
+
+      if (enabled && conversationClient && !id.startsWith("draft-")) {
+        deleteRemoteConversation(conversationClient, id).catch(
+          (requestError) => {
+            setSyncError(toError(requestError).message);
+          },
+        );
+      }
+    },
+    [conversationClient, enabled, scope],
+  );
+
+  const selectConversation = useCallback((id: string | null) => {
+    setActiveId(id);
+  }, []);
 
   return {
     conversations,
     activeConversation,
-    activeId,
+    activeId: activeConversation.id,
     isSyncing,
     syncError,
     historyLoading: Boolean(historyRequest?.pending),
@@ -439,7 +633,8 @@ export function useConversations(
         ? historyRequest?.error
         : "",
     loadOlderMessages,
-    setActiveId,
+    setActiveId: selectConversation,
+    ensurePersistedConversation,
     addMessage,
     setSelectedDocuments,
     createNewConversation,

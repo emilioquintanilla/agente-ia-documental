@@ -47,8 +47,8 @@ test("PDF history paginates, exposes status, deletes and restores keyboard focus
         : { items: [row("one")], next_cursor: "next" }); return true;
     }
   });
-  const trigger = page.getByRole("button", { name: "Mis PDFs", exact: true });
-  await trigger.click(); const dialog = page.getByRole("dialog", { name: "Mis PDFs" });
+  const trigger = page.getByRole("button", { name: "Exportaciones", exact: true });
+  await trigger.click(); const dialog = page.getByRole("dialog", { name: "Exportaciones" });
   await expect(dialog.getByText("Documento one", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Cargar más PDFs" }).click();
   await expect(dialog.getByText("3 PDFs cargados")).toBeVisible();
@@ -76,8 +76,8 @@ test("expired download stays visible and cancel suppresses late PDF download", a
       return true;
     }
   });
-  await page.getByRole("button", { name: "Mis PDFs", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Mis PDFs" });
+  await page.getByRole("button", { name: "Exportaciones", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Exportaciones" });
   await dialog.getByRole("button", { name: "Descargar Documento one" }).click();
   await expect(dialog.getByRole("alert")).toContainText("expiró");
   await dialog.getByRole("button", { name: "Descargar Documento slow" }).click(); await waiting;

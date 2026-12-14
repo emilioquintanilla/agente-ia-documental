@@ -179,6 +179,7 @@ test("KronDocs defaults to dark mode, loads SVG brand isotipo, switches themes, 
   await expect(editorialBtn).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".message-text.reading-mode-serif")).toBeVisible();
 
+  await page.locator(".sidebar-account").click();
   await page.getByRole("button", { name: "Claro", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 

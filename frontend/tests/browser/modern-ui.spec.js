@@ -219,7 +219,7 @@ for (const theme of ["light", "dark"])
     await page.goto("/");
     await expect(
       page.getByRole("heading", {
-        name: "Tus documentos, con respuestas claras",
+        name: /^(Buenos días|Buenas tardes|Buenas noches), Usuario$/,
       }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Resumir un documento" }).click();
