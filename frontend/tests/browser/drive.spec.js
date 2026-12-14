@@ -43,7 +43,7 @@ async function prepare(page, { attempt = true, wrongScope = false, refresh = fal
       return json({ import_id: "synthetic-import", operation_id: imports.at(-1).operation_id, version: 2,
         status: importMode === "ambiguous" ? "REVIEW_REQUIRED" : "COMPLETED", files: [] });
     }
-    if (/document-library|\/folders|\/favorites|\/recent/.test(path)) return json({ items: [], limit: 50, offset: 0, has_more: false });
+    if (/document-library|\/folders|\/favorites|\/recent|\/notifications/.test(path)) return json({ items: [], limit: 50, offset: 0, has_more: false });
     if (/\/search/.test(path)) return json({ documents: [], total: 0 });
     if (path.endsWith("/api/v1/conversations")) return json([{ conversation_id: "synthetic-chat", title: "Chat sintético" }]);
     return json([]);
@@ -51,17 +51,22 @@ async function prepare(page, { attempt = true, wrongScope = false, refresh = fal
   return { calls, errors, imports };
 }
 
+async function openDriveFromDocuments(page) {
+  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Importar desde Google Drive/ }).click();
+}
+
 for (const path of ["/applications/google-drive", "/documents"]) {
   test(`lost import response on ${path} reuses its operation after reload`, async ({ page }) => {
     const { imports, errors } = await prepare(page, { attempt: false, importMode: "lost" });
     await page.goto(path);
-    if (path === "/documents") await page.getByRole("button", { name: "Google Drive", exact: true }).click();
+    if (path === "/documents") await openDriveFromDocuments(page);
     await page.getByRole("textbox", { name: /IDs de archivos de Google Drive/ }).fill("synthetic-file");
     await page.locator("form").filter({ has: page.getByRole("textbox", { name: /IDs de archivos de Google Drive/ }) }).locator('button[type="submit"]').click();
     await expect.poll(() => imports.length).toBe(1);
     await expect(page.getByRole("button", { name: "Consultar importación pendiente" })).toBeEnabled();
     await page.reload();
-    if (path === "/documents") await page.getByRole("button", { name: "Google Drive", exact: true }).click();
+    if (path === "/documents") await openDriveFromDocuments(page);
     await page.getByRole("button", { name: "Consultar importación pendiente" }).click();
     await expect.poll(() => imports.length).toBe(2);
     expect(imports[1]).toEqual(imports[0]);
@@ -77,7 +82,7 @@ for (const path of ["/applications/google-drive", "/documents"]) {
     await expect.poll(() => calls.length).toBe(2); // 401 before exchange, one retry after session refresh.
     expect(calls[0]).toEqual(calls[1]);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
-    if (path === "/documents") await page.getByRole("button", { name: /Google Drive/ }).first().click();
+    if (path === "/documents") await openDriveFromDocuments(page);
     const disconnect = page.getByRole("button", { name: "Desconectar Google Drive", exact: true });
     await expect(disconnect).toBeVisible();
     await disconnect.click();
@@ -107,7 +112,7 @@ for (const path of ["/applications/google-drive", "/documents"]) {
       return route.fulfill({ json: { items: [row(url.searchParams.has("before") ? "two" : "one")], next_cursor: url.searchParams.has("before") ? null : "next" } });
     });
     await page.goto(path);
-    if (path === "/documents") await page.getByRole("button", { name: "Google Drive", exact: true }).click();
+    if (path === "/documents") await openDriveFromDocuments(page);
     const opener = page.getByRole("button", { name: "Historial de Drive", exact: true });
     await opener.click();
     const dialog = page.getByRole("dialog", { name: "Historial de Drive", exact: true });
@@ -135,7 +140,7 @@ for (const path of ["/applications/google-drive", "/documents"]) {
       await route.fulfill({ json: { import_id: "saved", status: "COMPLETED", files: [] } }).catch(() => {});
     });
     await page.goto(path);
-    if (path === "/documents") await page.getByRole("button", { name: "Google Drive", exact: true }).click();
+    if (path === "/documents") await openDriveFromDocuments(page);
     await page.getByRole("textbox", { name: /IDs de archivos de Google Drive/ }).fill("synthetic-file");
     await page.locator("form").filter({ has: page.getByRole("textbox", { name: /IDs de archivos de Google Drive/ }) }).locator('button[type="submit"]').click();
     await expect.poll(() => bodies.length).toBe(1);

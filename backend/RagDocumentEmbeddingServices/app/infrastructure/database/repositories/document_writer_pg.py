@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.domain.documents import Document, DocumentNotFoundError, DocumentStatus
+from app.domain.documents.title import normalize_document_title
 from app.infrastructure.database.models import AuditLogModel, DocumentModel
 from app.shared.errors import AppError, ConflictError, DocumentRelationConflict, ValidationError
 
@@ -257,6 +258,53 @@ class DocumentWriterPg:
             result = self._to_domain(target)
             self._session.commit()
             return result, superseded_ids
+        except Exception:
+            self._session.rollback()
+            raise
+
+    def update_document_title(
+        self,
+        document_id: str,
+        raw_title: str,
+        *,
+        actor_user_id: str | None = None,
+        authorize: Callable[[Document], bool] | None = None,
+    ) -> tuple[Document, str, bool]:
+        """Updates document filename safely without altering storage_path; skips audit log on no-op."""
+        try:
+            target = self._session.scalar(
+                select(DocumentModel)
+                .where(DocumentModel.document_id == document_id)
+                .with_for_update()
+            )
+            if target is None or (authorize is not None and not authorize(self._to_domain(target))):
+                self._session.rollback()
+                raise DocumentNotFoundError(f"Document {document_id} was not found.")
+
+            previous_filename = target.filename
+            normalized = normalize_document_title(raw_title, previous_filename)
+            if normalized == previous_filename:
+                result = self._to_domain(target)
+                self._session.rollback()
+                return result, previous_filename, False
+
+            target.filename = normalized
+            target.updated_at = datetime.now(UTC)
+            self._session.flush()
+
+            self.record_audit_event(
+                tenant_id=target.tenant_id,
+                actor_user_id=actor_user_id,
+                action="DOCUMENT_RENAMED",
+                resource_id=str(target.document_id),
+                metadata={
+                    "previous_filename": previous_filename,
+                    "new_filename": normalized,
+                },
+            )
+            result = self._to_domain(target)
+            self._session.commit()
+            return result, previous_filename, True
         except Exception:
             self._session.rollback()
             raise

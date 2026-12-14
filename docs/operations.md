@@ -152,6 +152,14 @@ docker compose --env-file .env -f compose.yaml run --rm --no-deps library-db-rol
 
 Todos los documentos existentes quedan inicializados automáticamente como `ACTIVE` (**Vigente**, `v1`) con `version_group_id = document_id` sin pérdida ni re-indexación obligatoria. En modo global («Todos los documentos»), el chat RAG consulta exclusivamente documentos `PROCESSED` + `ACTIVE`, y al seleccionar manualmente un documento `DRAFT` u `SUPERSEDED` muestra un aviso explícito de vigencia.
 
+### Edición manual del título documental (`PATCH /api/v1/documents/{document_id}/title`)
+
+No requiere nuevas migraciones SQL (usa la columna existente `filename` preservando `storage_path` intacto). En una base de datos ya inicializada (p. ej. AWS Lightsail), aplica únicamente el permiso mínimo `UPDATE (filename)` al rol `embedding_runtime`:
+
+```bash
+docker compose --env-file .env -f compose.yaml run --rm --no-deps embedding-db-role
+```
+
 ## Resiliencia, solución de problemas y desinstalación segura
 
 - **Caída temporal de PostgreSQL:** los servicios FastAPI exponen `/api/v1/health/db` y reconectan mediante `pool_pre_ping`; si un contenedor queda `unhealthy`, revisa `docker compose logs postgres` y reinicia con `docker compose up -d`.

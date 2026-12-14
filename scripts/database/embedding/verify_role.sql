@@ -39,7 +39,8 @@ BEGIN
     INSERT INTO public.document_embeddings (document_id, chunk_index, chunk_content, embedding)
     VALUES (fixture_id, 0, 'Synthetic chunk', array_fill(1.0::real, ARRAY[384])::vector);
     UPDATE public.documents
-    SET status = 'PROCESSED',
+    SET filename = 'fixture-renamed.txt',
+        status = 'PROCESSED',
         document_profile = '{"schema_version": 1, "official_title": "Synthetic"}'::jsonb,
         extracted_markdown = '# Synthetic heading',
         markdown_edited_manually = TRUE,

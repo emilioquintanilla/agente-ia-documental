@@ -45,6 +45,7 @@ async function prepare(page, { authenticated = true, theme = "light" } = {}) {
         "DOCUMENT_EXPORT",
         "GOOGLE_DRIVE_IMPORT",
         "CONVERSATION",
+        "KNOWLEDGE_STUDIO",
       ];
       window.__BLANDSKRON_CONFIG__ = Object.fromEntries(
         names.map((name) => [
@@ -168,6 +169,8 @@ async function prepare(page, { authenticated = true, theme = "light" } = {}) {
           status: "ACTIVE",
         },
       ]);
+    if (path.endsWith("/studio/artifacts") || path.endsWith("/studio/jobs"))
+      return json({ items: [] });
     if (
       [
         "crud/",
@@ -329,9 +332,9 @@ for (const width of [320, 390])
     });
     await trigger.click();
     await drawer
-      .getByRole("button", { name: "Aplicaciones", exact: true })
+      .getByRole("button", { name: "Studio", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/applications$/);
+    await expect(page).toHaveURL(/\/studio$/);
     await expect(drawer).not.toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/\/documents$/);

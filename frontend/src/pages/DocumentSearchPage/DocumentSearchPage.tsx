@@ -31,10 +31,12 @@ import { toError } from "@/shared/lib/errors.ts";
 import { formatDate } from "@/shared/utils/format.ts";
 import {
   AlertTriangle,
-  Bell,
+  Bookmark,
   Check,
+  ChevronDown,
   Cloud,
   Eye,
+  FileArchive,
   FileText,
   Folder,
   LayoutGrid,
@@ -53,6 +55,8 @@ import { useEffect, useRef, useState } from "react";
 import { env } from "@/app/config/env.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
+import { useNotificationsContext } from "@/app/providers/NotificationsProvider.tsx";
+import { useUiCapabilities } from "@/app/providers/UiCapabilitiesProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import {
   MAX_CHAT_SELECTED_DOCUMENTS,
@@ -80,30 +84,34 @@ import { buildChatSelection } from "@/features/document-search/api/document-sear
 import { useDocumentSearch } from "@/features/document-search/hooks/useDocumentSearch.ts";
 import { DocumentResultCard } from "@/features/document-search/ui/DocumentResultCard.tsx";
 import { DocumentSearchBar } from "@/features/document-search/ui/DocumentSearchBar.tsx";
+import { MarkdownBatchImportCard } from "@/features/markdown-import/MarkdownBatchImportCard.tsx";
 import {
   runDocumentDownload,
   runDocumentUpload,
 } from "@/features/transfers/document-transfer-flows.ts";
 import { useTransfers } from "@/features/transfers/hooks/useTransfers.ts";
 import { ConfirmModal } from "@/shared/components/ConfirmModal/ConfirmModal.tsx";
+import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { TransferModal } from "@/shared/components/TransferModal/TransferModal.tsx";
 import { TransferWarning } from "@/shared/components/TransferModal/TransferWarning.tsx";
 import { AppShell } from "@/shared/layouts/AppShell.tsx";
 import { Sidebar } from "@/widgets/Sidebar/Sidebar.tsx";
 
 // Nuevos importadores para gestión de carga y mapeo de carpetas
-import {
-  hasTenantPermission,
-  isTenantAdmin,
-} from "@/entities/auth/model/auth.user";
 import { listUsers } from "@/features/auth/api/user-management.api";
 import { LibraryPagination } from "@/features/document-library/ui/LibraryPagination.tsx";
 import { waitForDocumentProcessed } from "@/features/documents/api/document-status.poller";
 import {
+  renameDocumentTitle,
   reprocessDocument,
   uploadDocument,
 } from "@/features/documents/api/document.api";
 import { isDocumentProcessed } from "@/features/documents/lib/document-status.ts";
+import {
+  emitDocumentRenamed,
+  splitFilenameTitle,
+  validateDocumentTitleInput,
+} from "@/features/documents/lib/document-title.ts";
 import {
   isConvertibleOfficeOrPdfFile,
   isSupportedDocumentFile,
@@ -191,8 +199,24 @@ export function DocumentSearchPage({
   const notifications = notificationList.items;
   const issueDocuments = issues.items;
   const [viewMode, setViewMode] = useState("grid");
-  const [showRecent, setShowRecent] = useState(false);
   const [showIssues, setShowIssues] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [renameModal, setRenameModal] = useState<{
+    open: boolean;
+    document: DocumentItem | null;
+    titleDraft: string;
+    error: string;
+    saving: boolean;
+  }>({
+    open: false,
+    document: null,
+    titleDraft: "",
+    error: "",
+    saving: false,
+  });
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  const addTriggerRef = useRef<HTMLButtonElement>(null);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const drive = useDriveConnection(googleDriveImportClient, profileSessionKey);
   const driveConnection = drive.connection;
@@ -209,19 +233,40 @@ export function DocumentSearchPage({
     setSelectedDriveFiles([]);
     setDriveFileIds("");
   }, [googleDriveImportClient, driveConnection.providerAccountId]);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    function onOutsideClick(event: MouseEvent) {
+      if (
+        addMenuRef.current &&
+        !addMenuRef.current.contains(event.target as Node) &&
+        !addTriggerRef.current?.contains(event.target as Node)
+      ) {
+        setAddMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setAddMenuOpen(false);
+        addTriggerRef.current?.focus();
+      }
+    }
+    window.addEventListener("mousedown", onOutsideClick);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onOutsideClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [addMenuOpen]);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const canAssignDocuments =
-    isTenantAdmin(currentUser) ||
-    hasTenantPermission(currentUser, "assign_documents");
-  const canUploadDocuments =
-    isTenantAdmin(currentUser) ||
-    hasTenantPermission(currentUser, "upload_documents");
-  const canDownloadDocuments =
-    isTenantAdmin(currentUser) ||
-    hasTenantPermission(currentUser, "download_documents");
-  const canManageDocuments =
-    isTenantAdmin(currentUser) ||
-    hasTenantPermission(currentUser, "manage_documents");
+  const capabilities = useUiCapabilities();
+  const globalNotifications = useNotificationsContext();
+  const canAssignDocuments = capabilities.canAssignDocuments;
+  const canUploadDocuments = capabilities.canUploadDocuments;
+  const canDownloadDocuments = capabilities.canDownloadDocuments;
+  const canManageDocuments = capabilities.canManageDocuments;
+  const canUseIntegrations = capabilities.canUseIntegrations;
 
   useEffect(() => {
     function openTransfers() {
@@ -541,7 +586,10 @@ export function DocumentSearchPage({
         documentAccessClient,
         notification.notificationId,
       );
-      await notificationList.reload();
+      await Promise.all([
+        notificationList.reload(),
+        globalNotifications?.refresh(),
+      ]);
     } catch (caughtError) {
       const requestError = toError(caughtError);
       setActionError(requestError.message);
@@ -552,50 +600,97 @@ export function DocumentSearchPage({
     setViewerDocument(null);
   }
 
+  function openRenameModal(document: DocumentItem) {
+    const { baseName } = splitFilenameTitle(document.filename);
+    setRenameModal({
+      open: true,
+      document,
+      titleDraft: baseName,
+      error: "",
+      saving: false,
+    });
+  }
+
+  function closeRenameModal() {
+    setRenameModal({
+      open: false,
+      document: null,
+      titleDraft: "",
+      error: "",
+      saving: false,
+    });
+  }
+
+  function handleDocumentRenamedSync(documentId: string, filename: string) {
+    setViewerDocument((current) =>
+      current && current.documentId === documentId
+        ? { ...current, filename }
+        : current,
+    );
+  }
+
+  async function submitRenameDocument(event: FormEvent) {
+    event.preventDefault();
+    const target = renameModal.document;
+    if (!target || renameModal.saving) return;
+    const validation = validateDocumentTitleInput(
+      renameModal.titleDraft,
+      target.filename,
+    );
+    if (!validation.ok) {
+      setRenameModal((current) => ({ ...current, error: validation.error }));
+      return;
+    }
+    setRenameModal((current) => ({ ...current, saving: true, error: "" }));
+    try {
+      const updated = await renameDocumentTitle(
+        documentClient,
+        target.documentId,
+        renameModal.titleDraft,
+      );
+      emitDocumentRenamed(target.documentId, updated.filename);
+      handleDocumentRenamedSync(target.documentId, updated.filename);
+      closeRenameModal();
+      await Promise.all([
+        search.runSearch(),
+        library.refreshLibrary(),
+        issues.reload(),
+      ]);
+    } catch (caughtError) {
+      setRenameModal((current) => ({
+        ...current,
+        saving: false,
+        error: toError(caughtError).message,
+      }));
+    }
+  }
+
   const isFoldersView = activeView === appRoutes.documentFolders;
   const isFavoritesView = activeView === appRoutes.documentFavorites;
   const isAssignmentsView = activeView === appRoutes.documentAssignments;
   const isManagedView = activeView === appRoutes.documentManaged;
+  const isMyAccessView = isFavoritesView || isAssignmentsView || isManagedView;
   const isNotificationsView = activeView === appRoutes.documentNotifications;
   const isIssuesView = activeView === appRoutes.documents && showIssues;
+  const isAllDocumentsView = activeView === appRoutes.documents && !showIssues;
+
   const activeDocuments = isFavoritesView
     ? library.favoriteDocuments
     : isFoldersView && library.selectedFolder
       ? library.folderDocuments
-      : showRecent
-        ? library.recentDocuments
-        : search.documents;
+      : search.documents;
 
   const documentPageKey = isFavoritesView
     ? "favorites"
     : isFoldersView
       ? "content"
-      : showRecent
-        ? "recent"
-        : null;
-  const displayedDocumentCount = isIssuesView
-    ? issueDocuments.length
-    : isAssignmentsView
-      ? assignedDocuments.length
-      : isManagedView
-        ? managedDocuments.length
-        : isNotificationsView || (isFoldersView && !library.selectedFolder)
-          ? 0
-          : activeDocuments.length;
+      : null;
 
-  const totalDocsCount = library.recentDocuments.length;
-  const totalFavoritesCount = library.favoriteDocuments.length;
-  const totalFoldersCount = library.folders.length;
+  const totalLibraryCount =
+    search.total || search.documents.length || library.recentDocuments.length;
 
   const combinedError =
-    (!isFoldersView &&
-    !isFavoritesView &&
-    !isAssignmentsView &&
-    !isManagedView &&
-    !isNotificationsView &&
-    !isIssuesView
-      ? search.error
-      : "") ||
+    (isAllDocumentsView ? search.error : "") ||
     drive.error ||
     importing.error ||
     actionError ||
@@ -604,6 +699,10 @@ export function DocumentSearchPage({
     notificationList.error ||
     issues.error ||
     library.error;
+
+  const renameTargetExtension = renameModal.document
+    ? splitFilenameTitle(renameModal.document.filename).extension
+    : "";
 
   return (
     <AppShell
@@ -642,30 +741,26 @@ export function DocumentSearchPage({
         />
 
         <section className="document-search-content">
-          {/* Cabecera de Página */}
+          {/* Cabecera limpia de Biblioteca */}
           <div className="library-title-row">
-            <div>
+            <div className="library-title-copy">
               <p className="kd-eyebrow">
                 <span className="kd-eyebrow-dot" aria-hidden="true" />
                 <span>KronDocs · Biblioteca</span>
               </p>
-              <h1>Documentos</h1>
+              <div className="library-heading-line">
+                <h1>Documentos</h1>
+                <span className="library-count-pill">
+                  {totalLibraryCount}{" "}
+                  {totalLibraryCount === 1 ? "documento" : "documentos"}
+                </span>
+              </div>
               <p>
-                Gestiona y organiza tus archivos (
-                {SUPPORTED_DOCUMENT_FORMATS_LABEL})
+                Organiza, consulta y gestiona tus archivos (
+                {SUPPORTED_DOCUMENT_FORMATS_LABEL}).
               </p>
             </div>
             <div className="library-header-actions">
-              {hasTenantPermission(currentUser, "use_google_drive") && (
-                <button
-                  className="action-button-secondary"
-                  type="button"
-                  disabled={drive.busy}
-                  onClick={handleOpenDriveModal}
-                >
-                  <Cloud size={16} /> Google Drive
-                </button>
-              )}
               <button
                 className="action-button-secondary"
                 type="button"
@@ -678,24 +773,100 @@ export function DocumentSearchPage({
                   ])
                 }
               >
-                Actualizar biblioteca
+                <RefreshCw size={15} aria-hidden="true" /> Actualizar
               </button>
               <button
                 className="action-button-secondary"
                 type="button"
                 onClick={() => setCreateFolderModalOpen(true)}
               >
-                <Plus size={16} /> Nueva Carpeta
+                <Folder size={15} aria-hidden="true" /> Nueva Carpeta
               </button>
-              <button
-                className="action-button-primary"
-                type="button"
-                onClick={handleTriggerUpload}
-                disabled={!canUploadDocuments || Boolean(uploadStatus)}
-              >
-                <Upload size={16} />{" "}
-                {uploadStatus ? "Procesando archivo…" : "Subir Archivo"}
-              </button>
+              <div className="library-add-dropdown-wrap">
+                <button
+                  ref={addTriggerRef}
+                  className="action-button-primary library-add-trigger"
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={addMenuOpen}
+                  disabled={
+                    (!canUploadDocuments && !canUseIntegrations) ||
+                    Boolean(uploadStatus)
+                  }
+                  onClick={() => setAddMenuOpen((current) => !current)}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>
+                    {uploadStatus ? "Procesando archivo…" : "Agregar"}
+                  </span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                {addMenuOpen && (
+                  <div
+                    ref={addMenuRef}
+                    className="library-add-menu"
+                    role="menu"
+                    aria-label="Opciones para agregar documentos"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="library-add-menu-item"
+                      disabled={!canUploadDocuments || Boolean(uploadStatus)}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        handleTriggerUpload();
+                      }}
+                    >
+                      <Upload size={16} aria-hidden="true" />
+                      <span>
+                        <strong>Subir archivo</strong>
+                        <small>
+                          PDF, Word, Excel, PowerPoint, Markdown o TXT
+                        </small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="library-add-menu-item"
+                      disabled={!canUploadDocuments}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        setBatchModalOpen(true);
+                      }}
+                    >
+                      <FileArchive size={16} aria-hidden="true" />
+                      <span>
+                        <strong>Importar colección (Markdown / ZIP)</strong>
+                        <small>
+                          Sube varios archivos o un paquete comprimido
+                        </small>
+                      </span>
+                    </button>
+                    {canUseIntegrations && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="library-add-menu-item"
+                        disabled={drive.busy}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          handleOpenDriveModal();
+                        }}
+                      >
+                        <Cloud size={16} aria-hidden="true" />
+                        <span>
+                          <strong>Importar desde Google Drive</strong>
+                          <small>
+                            Trae documentos desde tu cuenta de Google conectada
+                          </small>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -709,133 +880,22 @@ export function DocumentSearchPage({
             </div>
           )}
 
-          {/* Tarjetas de Estadísticas KPI */}
-          <div className="kpi-container">
-            <article className="kpi-card">
-              <span className="kpi-card-title">Recientes cargados</span>
-              <strong className="kpi-card-value">{totalDocsCount}</strong>
-              <span className="kpi-card-sub">
-                {totalFavoritesCount} favoritos cargados
-              </span>
-            </article>
-            <article className="kpi-card">
-              <span className="kpi-card-title">Carpetas raíz cargadas</span>
-              <strong className="kpi-card-value">{totalFoldersCount}</strong>
-              <span className="kpi-card-sub">Organización personal</span>
-            </article>
-            <article className="kpi-card">
-              <span className="kpi-card-title">Documentos en pantalla</span>
-              <strong className="kpi-card-value">
-                {displayedDocumentCount}
-              </strong>
-              <span className="kpi-card-sub">Registros cargados</span>
-            </article>
-            <article className="kpi-card">
-              <span className="kpi-card-title">Pendientes cargados</span>
-              <strong className="kpi-card-value">
-                {
-                  assignedDocuments.filter((item) => item.status === "PENDING")
-                    .length
-                }
-              </strong>
-              <span className="kpi-card-sub">
-                {
-                  notifications.filter((item) => item.status === "UNREAD")
-                    .length
-                }{" "}
-                alertas
-              </span>
-            </article>
-          </div>
-
-          {/* Pestañas de Sub-Navegación */}
-          <div className="documents-subtabs">
+          {/* 4 Vistas consolidadas */}
+          <nav
+            className="documents-subtabs"
+            aria-label="Vistas de la biblioteca"
+          >
             <button
-              className={`documents-subtab-btn ${!showRecent && !showIssues && activeView === appRoutes.documents ? "active" : ""}`}
-              aria-current={
-                !showRecent && !showIssues && activeView === appRoutes.documents
-                  ? "page"
-                  : undefined
-              }
+              className={`documents-subtab-btn ${isAllDocumentsView ? "active" : ""}`}
+              aria-current={isAllDocumentsView ? "page" : undefined}
               onClick={() => {
-                setShowRecent(false);
                 setShowIssues(false);
                 onNavigate?.(appRoutes.documents);
               }}
               type="button"
             >
-              <FileText size={15} />
-              Todos
-            </button>
-            <button
-              className={`documents-subtab-btn ${showRecent && !showIssues && activeView === appRoutes.documents ? "active" : ""}`}
-              aria-current={
-                showRecent && !showIssues && activeView === appRoutes.documents
-                  ? "page"
-                  : undefined
-              }
-              type="button"
-              onClick={() => {
-                setShowRecent(true);
-                setShowIssues(false);
-                onNavigate?.(appRoutes.documents);
-              }}
-            >
-              Actualizados recientemente
-            </button>
-            <button
-              className={`documents-subtab-btn ${isIssuesView ? "active" : ""}`}
-              aria-current={isIssuesView ? "page" : undefined}
-              type="button"
-              onClick={() => {
-                setShowRecent(false);
-                setShowIssues(true);
-                onNavigate?.(appRoutes.documents);
-              }}
-            >
-              <AlertTriangle size={15} />
-              Fallidos / Pendientes
-              {issueDocuments.length > 0 ? (
-                <span className="documents-subtab-count">
-                  {issueDocuments.length}
-                </span>
-              ) : null}
-            </button>
-            <button
-              className={`documents-subtab-btn ${isAssignmentsView ? "active" : ""}`}
-              aria-current={isAssignmentsView ? "page" : undefined}
-              onClick={() => {
-                setShowIssues(false);
-                onNavigate?.(appRoutes.documentAssignments);
-              }}
-              type="button"
-            >
-              <Check size={15} />
-              Asignados a mi
-            </button>
-            <button
-              className={`documents-subtab-btn ${isManagedView ? "active" : ""}`}
-              aria-current={isManagedView ? "page" : undefined}
-              onClick={() => {
-                setShowIssues(false);
-                onNavigate?.(appRoutes.documentManaged);
-              }}
-              type="button"
-            >
-              <Send size={15} />
-              Gestionados
-            </button>
-            <button
-              className={`documents-subtab-btn ${isNotificationsView ? "active" : ""}`}
-              aria-current={isNotificationsView ? "page" : undefined}
-              onClick={() => {
-                setShowIssues(false);
-                onNavigate?.(appRoutes.documentNotifications);
-              }}
-              type="button"
-            >
-              <Bell size={15} />
-              Notificaciones
+              <FileText size={15} aria-hidden="true" />
+              <span>Todos</span>
             </button>
             <button
               className={`documents-subtab-btn ${isFoldersView ? "active" : ""}`}
@@ -846,38 +906,87 @@ export function DocumentSearchPage({
               }}
               type="button"
             >
-              <Folder size={15} />
-              Carpetas
+              <Folder size={15} aria-hidden="true" />
+              <span>Carpetas</span>
             </button>
             <button
-              className={`documents-subtab-btn ${isFavoritesView ? "active" : ""}`}
-              aria-current={isFavoritesView ? "page" : undefined}
+              className={`documents-subtab-btn ${isMyAccessView ? "active" : ""}`}
+              aria-current={isMyAccessView ? "page" : undefined}
               onClick={() => {
                 setShowIssues(false);
                 onNavigate?.(appRoutes.documentFavorites);
               }}
               type="button"
             >
-              <Star size={15} />
-              Favoritos
+              <Bookmark size={15} aria-hidden="true" />
+              <span>Mis accesos</span>
             </button>
-          </div>
+            <button
+              className={`documents-subtab-btn ${isIssuesView ? "active" : ""}`}
+              aria-current={isIssuesView ? "page" : undefined}
+              type="button"
+              onClick={() => {
+                setShowIssues(true);
+                onNavigate?.(appRoutes.documents);
+              }}
+            >
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>Pendientes / Fallidos</span>
+              {issueDocuments.length > 0 ? (
+                <span className="documents-subtab-count">
+                  {issueDocuments.length}
+                </span>
+              ) : null}
+            </button>
+          </nav>
 
-          {/* Controles de Búsqueda y Filtros */}
-          {!isFoldersView &&
-            !isFavoritesView &&
-            !showRecent &&
-            !isIssuesView &&
-            !isAssignmentsView &&
-            !isManagedView &&
-            !isNotificationsView && (
-              <div className="documents-control-row">
-                <DocumentSearchBar
-                  isLoading={search.isLoading}
-                  query={search.query}
-                  onQueryChange={search.setQuery}
-                  onSearch={search.runSearch}
-                />
+          {/* Sub-filtros compactos dentro de Mis accesos */}
+          {isMyAccessView && (
+            <div
+              className="documents-my-access-bar"
+              role="group"
+              aria-label="Filtros de Mis accesos"
+            >
+              <button
+                type="button"
+                className={`documents-pill-filter ${isFavoritesView ? "active" : ""}`.trim()}
+                aria-pressed={isFavoritesView}
+                onClick={() => onNavigate?.(appRoutes.documentFavorites)}
+              >
+                <Star size={14} aria-hidden="true" />
+                <span>Favoritos</span>
+              </button>
+              <button
+                type="button"
+                className={`documents-pill-filter ${isAssignmentsView ? "active" : ""}`.trim()}
+                aria-pressed={isAssignmentsView}
+                onClick={() => onNavigate?.(appRoutes.documentAssignments)}
+              >
+                <Check size={14} aria-hidden="true" />
+                <span>Asignados a mí</span>
+              </button>
+              <button
+                type="button"
+                className={`documents-pill-filter ${isManagedView ? "active" : ""}`.trim()}
+                aria-pressed={isManagedView}
+                onClick={() => onNavigate?.(appRoutes.documentManaged)}
+              >
+                <Send size={14} aria-hidden="true" />
+                <span>Gestionados</span>
+              </button>
+            </div>
+          )}
+
+          {/* Barra de herramientas en vista Todos */}
+          {isAllDocumentsView && (
+            <div className="documents-control-row">
+              <DocumentSearchBar
+                isLoading={search.isLoading}
+                query={search.query}
+                onQueryChange={search.setQuery}
+                onSearch={search.runSearch}
+              />
+              <div className="documents-control-filters">
                 <label className="documents-lifecycle-filter">
                   <span className="sr-only">Filtrar por vigencia</span>
                   <select
@@ -892,6 +1001,22 @@ export function DocumentSearchPage({
                     <option value="DRAFT">Borradores</option>
                     <option value="SUPERSEDED">Obsoletos / Histórico</option>
                     <option value="ALL">Todas las vigencias</option>
+                  </select>
+                </label>
+                <label className="documents-sort-filter">
+                  <span className="sr-only">Ordenar documentos</span>
+                  <select
+                    aria-label="Ordenar documentos"
+                    className="documents-lifecycle-select"
+                    value={search.sort}
+                    onChange={(event) =>
+                      void search.setSort(event.target.value)
+                    }
+                  >
+                    <option value="updated_desc">Más recientes</option>
+                    <option value="created_desc">Últimos agregados</option>
+                    <option value="filename_asc">Nombre (A–Z)</option>
+                    <option value="filename_desc">Nombre (Z–A)</option>
                   </select>
                 </label>
                 <div
@@ -919,7 +1044,8 @@ export function DocumentSearchPage({
                   </button>
                 </div>
               </div>
-            )}
+            </div>
+          )}
 
           {/* Contenedor de Vista de Carpetas */}
           {isFoldersView && (
@@ -1162,12 +1288,11 @@ export function DocumentSearchPage({
                       ? "Favoritos"
                       : isFoldersView
                         ? library.selectedFolder?.name
-                        : showRecent
-                          ? "Actualizados recientemente"
-                          : "Todos los Documentos"}
+                        : "Todos los documentos"}
                   </h3>
                   <span className="section-header-badge">
-                    {activeDocuments.length} documentos cargados
+                    {activeDocuments.length}{" "}
+                    {activeDocuments.length === 1 ? "documento" : "documentos"}
                   </span>
                 </div>
 
@@ -1185,12 +1310,14 @@ export function DocumentSearchPage({
                       onDownload={downloadSelectedDocument}
                       onMoveToFolder={openMoveModal}
                       onPreview={previewDocument}
+                      onRename={openRenameModal}
                       onSendToChat={sendToChat}
                       onToggleFavorite={library.toggleFavorite}
                       permissions={{
                         assign: canAssignDocuments,
                         delete: canManageDocuments,
                         download: canDownloadDocuments,
+                        manage: canManageDocuments,
                       }}
                     />
                   ))}
@@ -1232,9 +1359,11 @@ export function DocumentSearchPage({
           document={viewerDocument}
           documentAccessClient={documentAccessClient}
           documentClient={documentClient}
+          allowManage={canManageDocuments}
           onClose={closePreview}
           onDownload={downloadSelectedDocument}
           onSelectDocument={setViewerDocument}
+          onDocumentRenamed={handleDocumentRenamedSync}
           onDocumentUpdated={async (createdDocument) => {
             if (createdDocument && library.selectedFolder) {
               await library
@@ -1305,6 +1434,120 @@ export function DocumentSearchPage({
           onImport={handleImportDriveFiles}
           onOpenPicker={handleOpenGooglePicker}
         />
+
+        {batchModalOpen && (
+          <ModalDialog
+            className="library-batch-modal"
+            aria-label="Importar colección (Markdown / ZIP)"
+            onClose={() => setBatchModalOpen(false)}
+          >
+            <div className="library-modal-header">
+              <h2>Importar colección</h2>
+              <button
+                type="button"
+                className="icon-action-button"
+                aria-label="Cerrar diálogo de importación"
+                onClick={() => setBatchModalOpen(false)}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <MarkdownBatchImportCard
+              embedded
+              documentClient={documentClient}
+              onImported={() => {
+                void Promise.all([
+                  search.runSearch(),
+                  library.refreshLibrary(),
+                  issues.reload(),
+                ]);
+              }}
+            />
+          </ModalDialog>
+        )}
+
+        {renameModal.open && renameModal.document && (
+          <ModalDialog
+            className="library-rename-modal"
+            aria-label="Renombrar documento"
+            onClose={closeRenameModal}
+          >
+            <div className="library-modal-header">
+              <h2>Renombrar documento</h2>
+              <button
+                type="button"
+                className="icon-action-button"
+                aria-label="Cerrar diálogo de renombrado"
+                onClick={closeRenameModal}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <form
+              className="library-rename-form"
+              onSubmit={(event) => void submitRenameDocument(event)}
+            >
+              <label className="ui-field-label" htmlFor="rename-doc-input">
+                Nombre del documento
+                <div className="library-rename-input-wrap">
+                  <input
+                    id="rename-doc-input"
+                    type="text"
+                    value={renameModal.titleDraft}
+                    autoFocus
+                    disabled={renameModal.saving}
+                    onChange={(event) =>
+                      setRenameModal((current) => ({
+                        ...current,
+                        titleDraft: event.target.value,
+                        error: "",
+                      }))
+                    }
+                  />
+                  {renameTargetExtension ? (
+                    <span
+                      className="library-rename-ext-badge"
+                      title="La extensión original se conserva automáticamente"
+                    >
+                      {renameTargetExtension}
+                    </span>
+                  ) : null}
+                </div>
+              </label>
+              <p className="library-rename-hint">
+                La extensión original se conserva automáticamente para mantener
+                la compatibilidad del archivo.
+              </p>
+              {renameModal.error && (
+                <p
+                  role="alert"
+                  className="settings-ai-alert settings-ai-alert-error"
+                >
+                  {renameModal.error}
+                </p>
+              )}
+              <div className="library-rename-actions">
+                <button
+                  type="button"
+                  className="action-button-secondary"
+                  disabled={renameModal.saving}
+                  onClick={closeRenameModal}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="action-button-primary"
+                  disabled={
+                    renameModal.saving || !renameModal.titleDraft.trim()
+                  }
+                >
+                  {renameModal.saving ? "Guardando…" : "Guardar nombre"}
+                </button>
+              </div>
+            </form>
+          </ModalDialog>
+        )}
 
         {createFolderModalOpen && (
           <CreateFolderDialog

@@ -28,6 +28,7 @@ async function prepare(page, respond) {
     if (path.endsWith("/api/v1/conversations")) return json([{ conversation_id: "remote-chat", title: "Chat sintético" }]);
     if (path.endsWith("/api/v1/conversations/remote-chat/messages")) return json([{ message_id: "remote-message", role: "assistant", content: "Respuesta sintética", sources: [] }]);
     if (path.endsWith("/api/v1/conversations/remote-chat/documents")) return json({ document_ids: [] });
+    if (path.endsWith("/api/v1/documents/notifications")) return json({ items: [], limit: 20, offset: 0, has_more: false });
     if (await respond(route, path, json, url)) return;
     throw new Error(`Unexpected fixture request: ${path}`);
   });

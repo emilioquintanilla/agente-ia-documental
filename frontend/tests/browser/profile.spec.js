@@ -26,6 +26,7 @@ async function prepare(page, respond) {
     if (path.endsWith("/api/users/token/refresh/")) return json({ access: access("renewed") });
     if (path.endsWith("/api/users/logout/")) return json({});
     if (path.endsWith("/api/v1/conversations")) return json([]);
+    if (path.endsWith("/api/v1/documents/notifications")) return json({ items: [], limit: 20, offset: 0, has_more: false });
     if (await respond(route, path, json)) return;
     throw new Error(`Unexpected fixture request: ${path}`);
   });

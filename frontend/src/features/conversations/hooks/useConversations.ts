@@ -621,6 +621,68 @@ export function useConversations(
     setActiveId(id);
   }, []);
 
+  const syncDocumentFilename = useCallback(
+    (documentId: string, filename: string) => {
+      if (!documentId || !filename) return;
+      setDraftConversation((current) => {
+        if (
+          !(current.selectedDocuments || []).some(
+            (doc) => doc.documentId === documentId,
+          )
+        ) {
+          return current;
+        }
+        const updated = {
+          ...current,
+          selectedDocuments: (current.selectedDocuments || []).map((doc) =>
+            doc.documentId === documentId ? { ...doc, filename } : doc,
+          ),
+        };
+        draftRef.current = updated;
+        return updated;
+      });
+      setConversations((current) => {
+        let changed = false;
+        const next = current.map((conversation) => {
+          const docs = conversation.selectedDocuments || [];
+          if (!docs.some((doc) => doc.documentId === documentId)) {
+            return conversation;
+          }
+          changed = true;
+          return {
+            ...conversation,
+            selectedDocuments: docs.map((doc) =>
+              doc.documentId === documentId ? { ...doc, filename } : doc,
+            ),
+          };
+        });
+        if (changed && enabled && scope) {
+          saveConversations(next, scope);
+        }
+        return changed ? next : current;
+      });
+    },
+    [enabled, scope],
+  );
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+    const onDocumentRenamed = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ documentId?: string; filename?: string }>
+      ).detail;
+      if (detail?.documentId && detail?.filename) {
+        syncDocumentFilename(detail.documentId, detail.filename);
+      }
+    };
+    window.addEventListener("krondocs:document-renamed", onDocumentRenamed);
+    return () =>
+      window.removeEventListener(
+        "krondocs:document-renamed",
+        onDocumentRenamed,
+      );
+  }, [enabled, syncDocumentFilename]);
+
   return {
     conversations,
     activeConversation,
@@ -637,6 +699,7 @@ export function useConversations(
     ensurePersistedConversation,
     addMessage,
     setSelectedDocuments,
+    syncDocumentFilename,
     createNewConversation,
     deleteConversation,
   };

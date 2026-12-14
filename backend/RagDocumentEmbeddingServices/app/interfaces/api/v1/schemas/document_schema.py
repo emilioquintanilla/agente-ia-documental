@@ -35,6 +35,17 @@ class DocumentLifecycleUpdateResponse(BaseModel):
     superseded_document_ids: list[str] = Field(default_factory=list)
 
 
+class DocumentTitleUpdateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class DocumentTitleUpdateResponse(BaseModel):
+    document_id: str
+    filename: str
+    previous_filename: str
+    changed: bool = True
+
+
 class DocumentStatusResponse(BaseModel):
     document_id: str
     filename: str

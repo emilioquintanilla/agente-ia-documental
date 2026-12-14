@@ -11,7 +11,6 @@ import { usePrivateAvatar } from "@/features/profile/hooks/usePrivateAvatar.ts";
 import { Brand } from "@/shared/components/Brand/Brand.tsx";
 import { IconButton } from "@/shared/components/IconButton/IconButton.tsx";
 import {
-  AppWindow,
   BookOpenCheck,
   Building2,
   Check,
@@ -116,15 +115,6 @@ export function Sidebar({
     { route: appRoutes.documents, label: "Documentos", icon: FileSearch },
     ...(capabilities.canUseChat
       ? [{ route: appRoutes.studio, label: "Studio", icon: Sparkles }]
-      : []),
-    ...(capabilities.canUseIntegrations
-      ? [
-          {
-            route: appRoutes.applications,
-            label: "Aplicaciones",
-            icon: AppWindow,
-          },
-        ]
       : []),
   ];
 
