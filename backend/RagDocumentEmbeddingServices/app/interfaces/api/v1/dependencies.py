@@ -33,6 +33,10 @@ def get_document_reader(session: Session = Depends(get_session)) -> DocumentRead
     return DocumentReaderPg(session)
 
 
+def get_document_writer(session: Session = Depends(get_session)) -> DocumentWriterPg:
+    return DocumentWriterPg(session)
+
+
 def build_embedding_provider() -> LocalEmbeddingProvider:
     return LocalEmbeddingProvider()
 

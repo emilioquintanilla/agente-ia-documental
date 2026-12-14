@@ -23,6 +23,7 @@ BEGIN;
 \ir schemas/015_document_versioning_and_tags.sql
 \ir constraints/001_document_constraints.sql
 \ir migrations/002_library_integrity.sql
+\ir migrations/011_document_lifecycle_and_versioning.sql
 \ir indexes/001_indexes.sql
 \ir functions/001_functions.sql
 \ir triggers/001_updated_at_triggers.sql

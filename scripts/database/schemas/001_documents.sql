@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS documents (
     extracted_markdown TEXT,
     markdown_edited_manually BOOLEAN NOT NULL DEFAULT FALSE,
     markdown_updated_at TIMESTAMPTZ,
+    lifecycle_status TEXT NOT NULL DEFAULT 'ACTIVE',
+    version_group_id TEXT NOT NULL DEFAULT gen_random_uuid()::text,
+    version_number INTEGER NOT NULL DEFAULT 1,
+    supersedes_document_id TEXT REFERENCES documents(document_id) ON DELETE SET NULL,
+    version_note TEXT,
     processing_error TEXT,
     processed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -41,7 +46,12 @@ ALTER TABLE documents
     ADD COLUMN IF NOT EXISTS document_profile JSONB,
     ADD COLUMN IF NOT EXISTS extracted_markdown TEXT,
     ADD COLUMN IF NOT EXISTS markdown_edited_manually BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS markdown_updated_at TIMESTAMPTZ;
+    ADD COLUMN IF NOT EXISTS markdown_updated_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS lifecycle_status TEXT NOT NULL DEFAULT 'ACTIVE',
+    ADD COLUMN IF NOT EXISTS version_group_id TEXT,
+    ADD COLUMN IF NOT EXISTS version_number INTEGER NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS supersedes_document_id TEXT REFERENCES documents(document_id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS version_note TEXT;
 
 UPDATE documents
 SET

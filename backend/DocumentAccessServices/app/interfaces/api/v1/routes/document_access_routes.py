@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from app.application.documents.use_cases.delete_document import DeleteDocument
 from app.application.documents.use_cases.get_document_content import GetDocumentContent
 from app.application.documents.use_cases.get_document_file import GetDocumentFile
-from app.domain.documents import DocumentContent, DocumentDeleteResult, DocumentFile, DocumentIssue
+from app.domain.documents import DocumentContent, DocumentDeleteResult, DocumentFile, DocumentIssue, DocumentVersionItem
 from app.shared.constants import INLINE_MIME_TYPES, MAX_CONTENT_CHUNKS, SUPPORTED_MIME_TYPES
 from app.infrastructure.database.repositories import DocumentAccessRepositoryPg
 from app.interfaces.api.v1.dependencies import (
@@ -25,6 +25,8 @@ from app.interfaces.api.v1.schemas.document_access_schema import (
     DocumentContentResponse,
     DocumentDeleteResponse,
     DocumentIssueResponse,
+    DocumentVersionResponse,
+    DocumentVersionsResponse,
     NotificationResponse,
     NotificationStatus,
     Identifier,
@@ -201,6 +203,22 @@ def document_content(
     return _content_response(use_case.execute(document_id=document_id, max_chunks=max_chunks))
 
 
+@router.get("/{document_id}/versions", response_model=DocumentVersionsResponse)
+def document_versions(
+    document_id: Identifier,
+    repository: DocumentAccessRepositoryPg = Depends(get_document_access_repository),
+) -> DocumentVersionsResponse:
+    items = repository.list_versions(document_id)
+    if items is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    group_id = items[0].version_group_id if items else document_id
+    return DocumentVersionsResponse(
+        document_id=document_id,
+        version_group_id=group_id,
+        items=[_version_response(item) for item in items],
+    )
+
+
 @router.delete("/{document_id}", response_model=DocumentDeleteResponse)
 def delete_document(
     document_id: Identifier,
@@ -225,6 +243,28 @@ def _content_response(content: DocumentContent) -> DocumentContentResponse:
         processing_error=content.processing_error,
         can_manage=content.can_manage,
         allow_download=content.allow_download,
+        lifecycle_status=content.lifecycle_status,
+        version_group_id=content.version_group_id or content.document_id,
+        version_number=content.version_number,
+        supersedes_document_id=content.supersedes_document_id,
+        version_note=content.version_note,
+    )
+
+
+def _version_response(version: DocumentVersionItem) -> DocumentVersionResponse:
+    return DocumentVersionResponse(
+        document_id=version.document_id,
+        filename=version.filename,
+        mime_type=version.mime_type,
+        status=version.status,
+        lifecycle_status=version.lifecycle_status,
+        version_group_id=version.version_group_id,
+        version_number=version.version_number,
+        supersedes_document_id=version.supersedes_document_id,
+        version_note=version.version_note,
+        created_at=version.created_at,
+        updated_at=version.updated_at,
+        is_current=version.is_current,
     )
 
 

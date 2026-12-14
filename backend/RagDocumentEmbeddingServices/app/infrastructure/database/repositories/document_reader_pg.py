@@ -47,4 +47,9 @@ class DocumentReaderPg:
             markdown_edited_manually=bool(document.markdown_edited_manually),
             markdown_updated_at=document.markdown_updated_at,
             processing_error=document.processing_error,
+            lifecycle_status=document.lifecycle_status or "ACTIVE",
+            version_group_id=document.version_group_id or str(document.document_id),
+            version_number=int(document.version_number or 1),
+            supersedes_document_id=document.supersedes_document_id,
+            version_note=document.version_note,
         )

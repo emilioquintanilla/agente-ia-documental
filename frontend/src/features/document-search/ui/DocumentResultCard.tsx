@@ -1,3 +1,7 @@
+import {
+  formatVersionBadge,
+  lifecycleBadgeClass,
+} from "@/entities/document/lib/lifecycle.ts";
 import { formatDate } from "@/shared/utils/format.ts";
 import type { DocumentItem } from "@/entities/document/model/types.ts";
 import {
@@ -215,15 +219,35 @@ export function DocumentResultCard({
           <span>{document.filename}</span>
         </h3>
 
-        {/* Nombre de la carpeta */}
-        {folderName ? (
-          <span className="document-folder-badge">
-            <FolderInput size={11} style={{ marginRight: 4 }} />
-            {folderName}
+        {/* Carpeta y vigencia */}
+        <div className="document-card-badges-row">
+          <span
+            className={lifecycleBadgeClass(document.lifecycleStatus)}
+            title={
+              document.versionNote
+                ? `Nota: ${document.versionNote}`
+                : formatVersionBadge(
+                    document.versionNumber,
+                    document.lifecycleStatus,
+                  )
+            }
+          >
+            {formatVersionBadge(
+              document.versionNumber,
+              document.lifecycleStatus,
+            )}
           </span>
-        ) : (
-          <span className="document-folder-badge unassigned">Sin carpeta</span>
-        )}
+          {folderName ? (
+            <span className="document-folder-badge">
+              <FolderInput size={11} style={{ marginRight: 4 }} />
+              {folderName}
+            </span>
+          ) : (
+            <span className="document-folder-badge unassigned">
+              Sin carpeta
+            </span>
+          )}
+        </div>
 
         {/* Metadatos de tamaño y fecha */}
         <div className="document-meta-info">

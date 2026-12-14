@@ -20,9 +20,10 @@ class DocumentSearchRepositoryPg:
         limit: int = 20,
         offset: int = 0,
         sort: str = "created_desc",
+        lifecycle_status: str | None = None,
     ) -> DocumentSearchResult:
         statement = self._accessible_documents_query()
-        statement = self._apply_filters(statement, query, status, mime_type, source)
+        statement = self._apply_filters(statement, query, status, mime_type, source, lifecycle_status)
         total = statement.count()
         documents = self._with_summaries(statement, query).order_by(
             self._sort_clause(sort), DocumentModel.document_id.asc(),
@@ -89,9 +90,13 @@ class DocumentSearchRepositoryPg:
             for row in rows
         ], total
 
-    def _apply_filters(self, statement, query, status, mime_type, source):
+    def _apply_filters(self, statement, query, status, mime_type, source, lifecycle_status=None):
         if status:
             statement = statement.filter(DocumentModel.status == status)
+        if lifecycle_status:
+            clean_lifecycle = str(lifecycle_status).strip().upper()
+            if clean_lifecycle in {"DRAFT", "ACTIVE", "SUPERSEDED"}:
+                statement = statement.filter(DocumentModel.lifecycle_status == clean_lifecycle)
         if mime_type:
             statement = statement.filter(DocumentModel.mime_type == mime_type)
         if source:
@@ -191,4 +196,9 @@ class DocumentSearchRepositoryPg:
             created_at=document.created_at,
             updated_at=document.updated_at,
             snippet=snippet.strip()[:360] if snippet is not None else None,
+            lifecycle_status=getattr(document, "lifecycle_status", "ACTIVE") or "ACTIVE",
+            version_group_id=getattr(document, "version_group_id", None) or str(document.document_id),
+            version_number=int(getattr(document, "version_number", 1) or 1),
+            supersedes_document_id=getattr(document, "supersedes_document_id", None),
+            version_note=getattr(document, "version_note", None),
         )

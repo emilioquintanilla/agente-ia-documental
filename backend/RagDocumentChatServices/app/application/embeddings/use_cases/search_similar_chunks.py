@@ -174,3 +174,15 @@ class SearchSimilarChunks:
         if not callable(fetcher):
             return []
         return fetcher(document_ids=document_ids, limit=limit)
+
+    def get_lifecycle_warnings(
+        self,
+        document_ids: list[str] | None,
+    ) -> list[dict]:
+        unique_ids = list(dict.fromkeys(doc_id for doc_id in (document_ids or []) if doc_id))
+        if not unique_ids:
+            return []
+        fetcher = getattr(self._vector_repository, "get_lifecycle_warnings", None)
+        if not callable(fetcher):
+            return []
+        return fetcher(document_ids=unique_ids)

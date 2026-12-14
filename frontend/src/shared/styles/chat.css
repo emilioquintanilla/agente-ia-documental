@@ -1359,6 +1359,36 @@ button.citation-chip:focus-visible {
   color: var(--foreground-subtle);
 }
 
+.selected-documents-chip-version {
+  font-size: 10.5px;
+  padding: 1px 6px;
+}
+
+.selected-documents-chip.is-non-active {
+  border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
+}
+
+.chat-lifecycle-warning {
+  flex-basis: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: var(--warning-subtle);
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.chat-lifecycle-warning svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
 @media (max-width: 760px) {
   .messages {
     padding: 20px 14px;

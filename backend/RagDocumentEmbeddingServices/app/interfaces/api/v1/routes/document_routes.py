@@ -14,10 +14,19 @@ from app.config.security import (
     require_upload_user,
     user_id,
 )
+from typing import Any
+
 from app.domain.documents.exceptions import DocumentNotFoundError
-from app.interfaces.api.v1.dependencies import get_document_reader, get_ingest_existing_document, get_upload_document
+from app.interfaces.api.v1.dependencies import (
+    get_document_reader,
+    get_document_writer,
+    get_ingest_existing_document,
+    get_upload_document,
+)
 from app.interfaces.api.v1.form_utils import detect_mime_type, parse_metadata
 from app.interfaces.api.v1.schemas.document_schema import (
+    DocumentLifecycleUpdateRequest,
+    DocumentLifecycleUpdateResponse,
     DocumentMarkdownUpdateRequest,
     DocumentMarkdownUpdateResponse,
     DocumentProcessResponse,
@@ -69,6 +78,89 @@ def upload_document(
         mime_type=document.mime_type,
         storage_path=document.storage_path,
         metadata=document.metadata or {},
+        lifecycle_status=getattr(document, "lifecycle_status", "ACTIVE") or "ACTIVE",
+        version_group_id=getattr(document, "version_group_id", None) or document.document_id,
+        version_number=int(getattr(document, "version_number", 1) or 1),
+        supersedes_document_id=getattr(document, "supersedes_document_id", None),
+        version_note=getattr(document, "version_note", None),
+    )
+
+
+@router.post(
+    "/{document_id}/versions",
+    response_model=DocumentUploadResponse,
+    responses={409: {"description": "La empresa o el área cambió. Recargar sesión antes de reintentar."}},
+)
+def upload_document_version(
+    document_id: str,
+    file: UploadFile = File(...),
+    target_lifecycle: str = Form(default="ACTIVE"),
+    version_note: str | None = Form(default=None),
+    process: bool = Form(default=True),
+    current_user: dict = Depends(require_authenticated_user),
+    reader: DocumentReader = Depends(get_document_reader),
+    use_case: UploadDocument = Depends(get_upload_document),
+) -> DocumentUploadResponse:
+    base_document = reader.get_by_id(document_id)
+    if base_document is None or not can_manage_document(current_user, base_document):
+        raise DocumentNotFoundError(f"Document {document_id} was not found.")
+    actor_metadata = build_document_access_metadata(current_user)
+    new_document = use_case.execute_new_version(
+        base_document_id=document_id,
+        filename=file.filename or base_document.filename,
+        mime_type=detect_mime_type(file),
+        file=file.file,
+        actor_metadata=actor_metadata,
+        target_lifecycle=target_lifecycle,
+        version_note=version_note,
+        process=process,
+        actor_user_id=user_id(current_user),
+        authorize=lambda locked_base: can_manage_document(current_user, locked_base),
+    )
+    return DocumentUploadResponse(
+        document_id=new_document.document_id,
+        filename=new_document.filename,
+        status=new_document.status.value,
+        mime_type=new_document.mime_type,
+        storage_path=new_document.storage_path,
+        metadata=new_document.metadata or {},
+        lifecycle_status=new_document.lifecycle_status,
+        version_group_id=new_document.version_group_id or new_document.document_id,
+        version_number=new_document.version_number,
+        supersedes_document_id=new_document.supersedes_document_id,
+        version_note=new_document.version_note,
+    )
+
+
+@router.patch(
+    "/{document_id}/lifecycle",
+    response_model=DocumentLifecycleUpdateResponse,
+    responses={409: {"description": "Document is being modified."}},
+)
+def update_document_lifecycle(
+    document_id: str,
+    payload: DocumentLifecycleUpdateRequest,
+    current_user: dict = Depends(require_authenticated_user),
+    reader: DocumentReader = Depends(get_document_reader),
+    writer: Any = Depends(get_document_writer),
+) -> DocumentLifecycleUpdateResponse:
+    document = reader.get_by_id(document_id)
+    if document is None or not can_manage_document(current_user, document):
+        raise DocumentNotFoundError(f"Document {document_id} was not found.")
+    updated, superseded_ids = writer.update_lifecycle_status(
+        document_id,
+        payload.lifecycle_status,
+        version_note=payload.version_note,
+        actor_user_id=user_id(current_user),
+        authorize=lambda locked_doc: can_manage_document(current_user, locked_doc),
+    )
+    return DocumentLifecycleUpdateResponse(
+        document_id=updated.document_id,
+        lifecycle_status=updated.lifecycle_status,
+        version_group_id=updated.version_group_id or updated.document_id,
+        version_number=updated.version_number,
+        version_note=updated.version_note,
+        superseded_document_ids=superseded_ids,
     )
 
 
@@ -184,4 +276,9 @@ def document_status(
         mime_type=document.mime_type,
         storage_path=document.storage_path,
         processing_error=document.processing_error,
+        lifecycle_status=document.lifecycle_status,
+        version_group_id=document.version_group_id or document.document_id,
+        version_number=document.version_number,
+        supersedes_document_id=document.supersedes_document_id,
+        version_note=document.version_note,
     )

@@ -4,6 +4,7 @@ from app.domain.documents.entities import (
     DocumentDeletion,
     DocumentFile,
     DocumentIssue,
+    DocumentVersionItem,
 )
 from app.domain.documents.exceptions import DocumentNotFoundError
 
@@ -13,5 +14,6 @@ __all__ = [
     "DocumentDeletion",
     "DocumentFile",
     "DocumentIssue",
+    "DocumentVersionItem",
     "DocumentNotFoundError",
 ]

@@ -138,6 +138,20 @@ docker compose --env-file .env -f compose.yaml run --rm --no-deps embedding-db-r
 
 Los documentos indexados antes de esta migración seguirán funcionando de inmediato (reconstruyendo su vista desde fragmentos con un aviso informativo en el visor) y pueden migrarse al Markdown íntegro con **Re-procesar desde original** o re-ejecutando `process_document_worker --processed`. Si utilizas un proxy inverso externo (como Caddy o Nginx) delante de la aplicación con cabecera `Content-Security-Policy`, asegúrate de permitir `object-src 'self' blob:` para incrustar la vista previa de PDFs sin afectar el `X-Frame-Options: DENY` del resto de rutas.
 
+### Versionado documental y estado de vigencia (`DRAFT` / `ACTIVE` / `SUPERSEDED`)
+
+Para actualizar una base de datos PostgreSQL ya inicializada (p. ej. AWS Lightsail) antes de usar el control de versiones y vigencia (`Borrador`, `Vigente`, `Obsoleto`), ejecuta de forma idempotente cada comando en una línea:
+
+```bash
+docker compose --env-file .env -f compose.yaml exec -T postgres psql -1 -v ON_ERROR_STOP=1 -U postgres -d documents_db < scripts/database/migrations/011_document_lifecycle_and_versioning.sql
+docker compose --env-file .env -f compose.yaml run --rm --no-deps embedding-db-role
+docker compose --env-file .env -f compose.yaml run --rm --no-deps rag-chat-db-role
+docker compose --env-file .env -f compose.yaml run --rm --no-deps search-db-role
+docker compose --env-file .env -f compose.yaml run --rm --no-deps library-db-role
+```
+
+Todos los documentos existentes quedan inicializados automáticamente como `ACTIVE` (**Vigente**, `v1`) con `version_group_id = document_id` sin pérdida ni re-indexación obligatoria. En modo global («Todos los documentos»), el chat RAG consulta exclusivamente documentos `PROCESSED` + `ACTIVE`, y al seleccionar manualmente un documento `DRAFT` u `SUPERSEDED` muestra un aviso explícito de vigencia.
+
 ## Resiliencia, solución de problemas y desinstalación segura
 
 - **Caída temporal de PostgreSQL:** los servicios FastAPI exponen `/api/v1/health/db` y reconectan mediante `pool_pre_ping`; si un contenedor queda `unhealthy`, revisa `docker compose logs postgres` y reinicia con `docker compose up -d`.

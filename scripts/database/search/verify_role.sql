@@ -6,6 +6,7 @@ BEGIN
     IF has_schema_privilege(current_user, 'public', 'CREATE')
        OR has_column_privilege(current_user, 'public.documents', 'storage_path', 'SELECT')
        OR has_column_privilege(current_user, 'public.documents', 'processing_error', 'SELECT')
+       OR has_column_privilege(current_user, 'public.documents', 'extracted_markdown', 'SELECT')
        OR has_column_privilege(current_user, 'public.document_embeddings', 'embedding', 'SELECT')
        OR EXISTS (
            SELECT 1 FROM pg_class
@@ -24,7 +25,9 @@ BEGIN
 END
 $$;
 
-SELECT document_id, tenant_id, owner_user_id, filename, mime_type, status, metadata, processed_at, created_at, updated_at
+SELECT document_id, tenant_id, owner_user_id, filename, mime_type, status, metadata,
+       lifecycle_status, version_group_id, version_number, supersedes_document_id, version_note,
+       processed_at, created_at, updated_at
 FROM public.documents LIMIT 0;
 SELECT chunk_id, document_id, chunk_index, chunk_content, content_tsv, created_at
 FROM public.document_embeddings LIMIT 0;

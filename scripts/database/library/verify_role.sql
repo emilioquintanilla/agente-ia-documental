@@ -19,7 +19,9 @@ BEGIN
             allowed := CASE WHEN role_name='document_library_reference_owner' THEN col.relname='documents' AND col.attname='document_id'
                 ELSE col.relname IN ('document_folders','document_folder_items','document_favorites')
                   OR (col.relname='documents' AND col.attname IN ('document_id','tenant_id','owner_user_id','owner_area_id','created_by_user_id',
-                      'filename','mime_type','status','metadata','created_at','updated_at'))
+                      'filename','mime_type','status','metadata',
+                      'lifecycle_status','version_group_id','version_number','supersedes_document_id','version_note',
+                      'created_at','updated_at'))
                   OR (col.relname='document_assignments' AND col.attname IN ('document_id','assigned_to_user_id','assigned_by_user_id','status'))
                   OR (col.relname='document_embeddings' AND col.attname IN ('chunk_id','document_id')) END;
             IF has_column_privilege(role_id,col.oid,col.attnum,'SELECT') IS DISTINCT FROM allowed THEN
