@@ -201,11 +201,8 @@
   padding: clamp(18px, 2.5vw, 26px);
   border: 1px solid var(--glass-line);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(ellipse at 90% 10%, var(--accent-subtle), transparent 55%),
-    var(--glass-strong);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: var(--glass-blur);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .kd-page-header-main {
@@ -403,9 +400,8 @@
   padding: var(--space-3);
   border: 1px solid var(--glass-line);
   border-radius: var(--radius-xl);
-  background: var(--glass);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: var(--glass-blur);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .login-identity {

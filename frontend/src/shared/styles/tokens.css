@@ -79,9 +79,15 @@
 }
 
 /* ==========================================================================
-   KronDocs — Document Intelligence · Design Tokens
+   KronDocs — Document Intelligence · Design Tokens (Quiet Enterprise)
    Open Source · By BLANDSKRON
-   Dark Mode first (:root / [data-theme="dark"]), Light Mode ([data-theme="light"])
+
+   Capas de tokens:
+   1. Tokens Quiet (--bg-*, --text-*, --border-*, --accent-primary, --status-*)
+      definidos por tema. Son la fuente de verdad de docs/DESIGN_SYSTEM.md.
+   2. Alias heredados (--background, --surface, --foreground, --glass*, ...)
+      apuntan a los tokens Quiet para no romper el resto de la aplicación.
+   Dark Mode first (:root / [data-theme="dark"]), Light Mode ([data-theme="light"]).
    ========================================================================== */
 :root,
 [data-theme="dark"] {
@@ -106,57 +112,82 @@
   --semantic-verified: #14b8a6;
   --semantic-pending: #64748b;
 
-  /* Typography */
-  --font-display:
-    "Sora", "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  /* Typography (sistema primero; Inter autohospedada como respaldo) */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", ui-sans-serif,
+    system-ui, sans-serif;
+  --font-display: var(--font-sans);
   --font-serif: "Source Serif 4", Georgia, Cambria, "Times New Roman", serif;
   --font-mono:
-    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
   font-family: var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 
-  /* Dark Mode Surfaces & Text (Default — WCAG 2.2 AA verified) */
-  --background: #0b1020;
-  --navigation: #121a2d;
-  --surface: #182338;
-  --surface-subtle: #141e32;
-  --surface-hover: #21304c;
-  --surface-elevated: #1c2942;
-  --surface-popover: #1c2942;
+  /* ---- Quiet · Oscuro (grafito, sin #000000 puro) — WCAG 2.2 AA verificado ---- */
+  --bg-canvas: #1c1c1e;
+  --bg-nav: #18181a;
+  --bg-surface: #262628;
+  --bg-surface-subtle: #212123;
+  --bg-hover: #323236;
+  --bg-popover: #2c2c2f;
+  --bg-glass: rgba(38, 38, 40, 0.82);
 
-  --foreground: #f5f7fb;
-  --foreground-muted: #b8c2d9;
-  --foreground-subtle: #92a1c2;
+  --text-primary: #f5f5f7;
+  --text-secondary: #aeaeb2;
+  --text-tertiary: #a1a1a6;
+  --icon-muted: #8e8e93;
 
-  --border: #2a3652;
-  --border-strong: #455880;
+  --border-hairline: rgba(255, 255, 255, 0.1);
+  --border-emphasis: rgba(255, 255, 255, 0.18);
 
-  /* Interactive & Semantic Tokens (Dark AA) */
-  --accent: #699bff;
-  --accent-subtle: rgba(59, 130, 246, 0.16);
-  --primary: #699bff;
-  --primary-hover: #82adff;
-  --primary-foreground: #0b1020;
+  --accent-primary: #70b8ff;
+  --accent-primary-hover: #8cc6ff;
+  --accent-on: #0b0b0c;
+  --accent-tint: rgba(77, 163, 255, 0.14);
 
-  --danger: #f87171;
-  --danger-subtle: rgba(239, 68, 68, 0.16);
-  --success: #4ade80;
-  --success-subtle: rgba(34, 197, 94, 0.16);
-  --warning: #fbbf24;
-  --warning-subtle: rgba(245, 158, 11, 0.16);
-  --info: #38bdf8;
-  --info-subtle: rgba(56, 189, 248, 0.16);
+  /* Estados: *-fg (texto AA), *-bg (fondo opaco), *-solid (borde / punto / relleno) */
+  --status-ok-fg: #5dd27a;
+  --status-ok-bg: #1c3323;
+  --status-ok-solid: #30d158;
+  --status-warn-fg: #ffb340;
+  --status-warn-bg: #382b18;
+  --status-warn-solid: #ff9f0a;
+  --status-alert-fg: #ff7a72;
+  --status-alert-bg: #3a2021;
+  --status-alert-solid: #ff453a;
+
+  --scrim: rgba(0, 0, 0, 0.6);
+
+  /* Elevación: doble capa (contacto + difusión) */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.24), 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.48);
+  --focus-halo: 0 0 0 3px rgba(77, 163, 255, 0.28);
+
+  /* Interactive & Semantic Tokens (alias heredados, Dark AA) */
+  --primary: var(--accent-primary);
+  --primary-hover: var(--accent-primary-hover);
+  --primary-foreground: var(--accent-on);
+
+  --danger: var(--status-alert-fg);
+  --danger-subtle: var(--status-alert-bg);
+  --success: var(--status-ok-fg);
+  --success-subtle: var(--status-ok-bg);
+  --warning: var(--status-warn-fg);
+  --warning-subtle: var(--status-warn-bg);
+  --info: #64c8ff;
+  --info-subtle: rgba(100, 200, 255, 0.16);
   --ai-generated: #c4b5fd;
   --ai-generated-subtle: rgba(167, 139, 250, 0.16);
   --verified-source: #2dd4bf;
   --verified-source-subtle: rgba(20, 184, 166, 0.16);
-  --pending: #94a3b8;
-  --pending-subtle: rgba(100, 116, 139, 0.2);
+  --pending: #a1a1a6;
+  --pending-subtle: rgba(142, 142, 147, 0.2);
 
-  --focus: #38bdf8;
+  --focus: var(--accent-primary);
 
   /* Scale: Base 4px Spacing */
   --space-1: 4px;
@@ -170,7 +201,7 @@
   --space-12: 48px;
   --space-16: 64px;
 
-  /* Scale: Radii (8 / 12 / 16 / 24 px) */
+  /* Scale: Radii (8 / 12 / 16 / 24 px). Radios concéntricos: interno = externo − padding */
   --radius-xs: 8px;
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -192,29 +223,51 @@
   --density-card-pad: 18px;
   --density-row-pad: 10px;
 
-  /* Elevation & Floating Glassmorphism */
-  --shadow-sm: 0 4px 14px rgba(5, 8, 18, 0.36);
-  --shadow: 0 18px 44px rgba(4, 7, 16, 0.52), 0 2px 10px rgba(4, 7, 16, 0.32);
-  --shadow-lg:
-    0 20px 48px rgba(2, 6, 18, 0.62), 0 4px 14px rgba(2, 6, 18, 0.42);
-  --glass: rgba(18, 26, 45, 0.78);
-  --glass-strong: rgba(24, 35, 56, 0.9);
-  --glass-line: rgba(105, 155, 255, 0.22);
-  --glass-shadow: inset 0 1px 0 rgba(245, 247, 251, 0.08), var(--shadow);
-  --glass-blur: blur(20px) saturate(135%);
+  /* Glass controlado: solo cabecera fija y compositor flotante */
+  --blur-glass: blur(16px);
 
-  /* Atmospheric Canvas */
-  --canvas-glow: rgba(59, 130, 246, 0.18);
-  --canvas-edge: rgba(167, 139, 250, 0.14);
-  --canvas-line: rgba(105, 155, 255, 0.045);
+  /* Motion: 150 ms interacciones, 260 ms apertura de visor/paneles */
+  --ease-apple: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-interact: 150ms;
+  --duration-viewer: 260ms;
 
-  /* Motion (150–250 ms) */
-  --duration-fast: 150ms;
-  --duration: 180ms;
-  --duration-slow: 240ms;
-  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* ---- Alias heredados → tokens Quiet (no eliminar: los usa el resto de la app) ---- */
+  --background: var(--bg-canvas);
+  --navigation: var(--bg-nav);
+  --surface: var(--bg-surface);
+  --surface-subtle: var(--bg-surface-subtle);
+  --surface-hover: var(--bg-hover);
+  --surface-elevated: var(--bg-popover);
+  --surface-popover: var(--bg-popover);
 
-  /* Compatibility aliases for existing feature stylesheets */
+  --foreground: var(--text-primary);
+  --foreground-muted: var(--text-secondary);
+  --foreground-subtle: var(--text-tertiary);
+
+  --border: var(--border-hairline);
+  --border-strong: var(--border-emphasis);
+
+  --accent: var(--accent-primary);
+  --accent-subtle: var(--accent-tint);
+
+  /* Superficies "glass" heredadas: ahora 100 % opacas y sin desenfoque.
+     Solo --bg-glass + --blur-glass (cabecera fija y compositor) son translúcidos. */
+  --glass: var(--bg-surface);
+  --glass-strong: var(--bg-surface);
+  --glass-line: var(--border-hairline);
+  --glass-shadow: var(--shadow-sm);
+  --glass-blur: none;
+
+  /* Lienzo plano: sin resplandores ni grilla decorativa */
+  --canvas-glow: transparent;
+  --canvas-edge: transparent;
+  --canvas-line: transparent;
+
+  --duration-fast: var(--duration-interact);
+  --duration: var(--duration-interact);
+  --duration-slow: var(--duration-viewer);
+  --ease-standard: var(--ease-apple);
+
   --black: var(--background);
   --sidebar: var(--navigation);
   --panel: var(--surface);
@@ -240,35 +293,46 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Light Mode Surfaces & Text (Editorial Knowledge Workspace — WCAG 2.2 AA verified) */
-  --background: #f5f7fb;
-  --navigation: #edf2fa;
-  --surface: #ffffff;
-  --surface-subtle: #eef2f9;
-  --surface-hover: #e2e9f6;
-  --surface-elevated: #ffffff;
-  --surface-popover: #ffffff;
+  /* ---- Quiet · Claro (Apple HIG / Linear) — WCAG 2.2 AA verificado ---- */
+  --bg-canvas: #f5f5f7;
+  --bg-nav: #f5f5f7;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #f5f5f7;
+  --bg-hover: #f2f2f4;
+  --bg-popover: #ffffff;
+  --bg-glass: rgba(255, 255, 255, 0.82);
 
-  --foreground: #0b1020;
-  --foreground-muted: #3f4d68;
-  --foreground-subtle: #52627f;
+  --text-primary: #1d1d1f;
+  --text-secondary: #6e6e73;
+  /* #86868B original (3.6:1) solo para iconos/decoración; el texto usa #6E6E73 */
+  --text-tertiary: #6e6e73;
+  --icon-muted: #86868b;
 
-  --border: #d0daeb;
-  --border-strong: #7384a3;
+  --border-hairline: rgba(0, 0, 0, 0.08);
+  --border-emphasis: rgba(0, 0, 0, 0.14);
 
-  /* Interactive & Semantic Tokens (Light AA) */
-  --accent: #1d4ed8;
-  --accent-subtle: rgba(59, 130, 246, 0.11);
-  --primary: #1d4ed8;
-  --primary-hover: #1e40af;
-  --primary-foreground: #ffffff;
+  --accent-primary: #0066cc;
+  --accent-primary-hover: #0058b0;
+  --accent-on: #ffffff;
+  --accent-tint: #eaf3ff;
 
-  --danger: #b91c1c;
-  --danger-subtle: #fef2f2;
-  --success: #15803d;
-  --success-subtle: #f0fdf4;
-  --warning: #b45309;
-  --warning-subtle: #fffbeb;
+  --status-ok-fg: #137333;
+  --status-ok-bg: #e6f4ea;
+  --status-ok-solid: #1e8e3e;
+  --status-warn-fg: #8f4b00;
+  --status-warn-bg: #fef7e0;
+  --status-warn-solid: #b25e09;
+  --status-alert-fg: #b3261e;
+  --status-alert-bg: #fce8e6;
+  --status-alert-solid: #d93025;
+
+  --scrim: rgba(0, 0, 0, 0.32);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.12);
+  --focus-halo: 0 0 0 3px rgba(0, 102, 204, 0.15);
+
   --info: #0369a1;
   --info-subtle: #f0f9ff;
   --ai-generated: #6d28d9;
@@ -277,27 +341,9 @@
   --verified-source-subtle: #f0fdfa;
   --pending: #475569;
   --pending-subtle: #f1f5f9;
-
-  --focus: #1d4ed8;
-
-  /* Elevation & Floating Glassmorphism (Light) */
-  --shadow-sm: 0 4px 12px rgba(11, 16, 32, 0.055);
-  --shadow:
-    0 16px 40px rgba(11, 16, 32, 0.09), 0 2px 8px rgba(11, 16, 32, 0.04);
-  --shadow-lg:
-    0 18px 42px rgba(11, 16, 32, 0.16), 0 4px 12px rgba(11, 16, 32, 0.08);
-  --glass: rgba(255, 255, 255, 0.8);
-  --glass-strong: rgba(255, 255, 255, 0.94);
-  --glass-line: rgba(255, 255, 255, 0.9);
-  --glass-shadow: inset 0 1px 0 #ffffff, var(--shadow);
-
-  /* Atmospheric Canvas */
-  --canvas-glow: rgba(105, 155, 255, 0.18);
-  --canvas-edge: rgba(167, 139, 250, 0.14);
-  --canvas-line: rgba(29, 78, 216, 0.035);
 }
 
-/* Shared opaque surface for FloatingPortal popovers and menus */
+/* Shared opaque surface for FloatingPortal popovers and menus (nunca translúcida) */
 .floating-portal-surface {
   background: var(--surface-popover);
   color: var(--foreground);
@@ -327,18 +373,25 @@
   --reading-line-height: 1.75;
 }
 
+/* Movimiento reducido: sin interpolación ni curva elástica en tokens de movimiento */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme="dark"],
+  [data-theme="light"] {
+    --duration-interact: 0.01ms;
+    --duration-viewer: 0.01ms;
+    --ease-apple: linear;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce),
   (prefers-contrast: more),
   (forced-colors: active) {
   :root,
   [data-theme="dark"],
   [data-theme="light"] {
-    --glass: var(--surface);
-    --glass-strong: var(--surface);
-    --glass-line: var(--border-strong);
-    --glass-blur: none;
-    --canvas-glow: transparent;
-    --canvas-edge: transparent;
-    --canvas-line: transparent;
+    --bg-glass: var(--bg-surface);
+    --blur-glass: none;
+    --border-hairline: var(--border-emphasis);
   }
 }

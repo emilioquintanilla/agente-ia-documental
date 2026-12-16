@@ -4,11 +4,8 @@
   margin-bottom: 24px;
   border: 1px solid var(--glass-line);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(ellipse at 92% 12%, var(--accent-subtle), transparent 55%),
-    var(--glass-strong);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: var(--glass-blur);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .applications-heading h1 {

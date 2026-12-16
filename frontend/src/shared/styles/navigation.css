@@ -222,7 +222,7 @@
 
 .sidebar-nav-item:hover {
   color: var(--foreground);
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--foreground) 6%, var(--navigation));
 }
 
 .sidebar-nav-item.sidebar-new-chat {
@@ -901,7 +901,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-modal, 1200);
-  background: rgba(5, 8, 18, 0.56);
+  background: var(--scrim);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -1094,8 +1094,7 @@
 }
 
 .navigation-drawer::backdrop {
-  background: rgba(5, 8, 18, 0.56);
-  backdrop-filter: blur(2px);
+  background: var(--scrim);
 }
 
 .navigation-drawer .sidebar {
@@ -1120,6 +1119,15 @@
     border-bottom: 1px solid var(--border);
     background: var(--navigation);
     z-index: 20;
+  }
+
+  /* Cabecera móvil fija: glass controlado con respaldo opaco */
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .mobile-topbar {
+      background: var(--bg-glass);
+      -webkit-backdrop-filter: var(--blur-glass);
+      backdrop-filter: var(--blur-glass);
+    }
   }
 
   .mobile-topbar-title {
