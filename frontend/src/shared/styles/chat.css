@@ -14,7 +14,16 @@
   gap: 8px 14px;
   padding: 10px 20px;
   border-bottom: 1px solid var(--border);
-  background: var(--glass);
+  background: var(--surface);
+}
+
+/* Cabecera fija: único panel translúcido junto con el compositor (glass controlado) */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .chat-local-header {
+    background: var(--bg-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    backdrop-filter: var(--blur-glass);
+  }
 }
 
 .chat-header-title {
@@ -615,8 +624,7 @@ button.citation-chip:focus-visible {
   z-index: 90;
   display: flex;
   justify-content: flex-end;
-  background: rgba(8, 12, 24, 0.48);
-  backdrop-filter: blur(4px);
+  background: var(--scrim);
 }
 
 .source-drawer {
@@ -789,7 +797,7 @@ button.citation-chip:focus-visible {
 .source-drawer-btn--primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--primary-foreground);
 }
 
 /* Composer */
@@ -805,16 +813,22 @@ button.citation-chip:focus-visible {
   display: flex;
   gap: 8px;
   align-items: flex-end;
-  background: var(--glass-strong);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: var(--glass-blur);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* Compositor flotante: glass con respaldo opaco si no hay backdrop-filter */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .composer-box {
+    background: var(--bg-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    backdrop-filter: var(--blur-glass);
+  }
 }
 
 .composer-box:focus-within {
   border-color: var(--accent);
-  box-shadow:
-    0 0 0 3px var(--accent-subtle),
-    var(--glass-shadow);
+  box-shadow: var(--focus-halo), var(--shadow);
 }
 
 .composer-box textarea {

@@ -20,11 +20,8 @@
   padding: clamp(18px, 2.8vw, 28px);
   border: 1px solid var(--glass-line);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(ellipse at 92% 12%, var(--accent-subtle), transparent 55%),
-    var(--glass-strong);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: var(--glass-blur);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .library-title-row h1 {
@@ -589,9 +586,9 @@
 .document-issue-badge.status-pending,
 .document-issue-badge.status-processing,
 .document-issue-badge.status-reindex_required {
-  color: #d97706;
-  border-color: color-mix(in srgb, #f59e0b 45%, var(--border));
-  background: color-mix(in srgb, #f59e0b 10%, var(--surface-subtle));
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--status-warn-solid) 45%, var(--border));
+  background: var(--warning-subtle);
 }
 
 .document-issue-error {

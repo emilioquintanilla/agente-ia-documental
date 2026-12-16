@@ -68,7 +68,7 @@ Recorrido narrado completo (`04:00 min`, `1280×800 HD`, audio AAC en español +
 | Guía | Contenido |
 | --- | --- |
 | [Guía de marca](docs/BRAND_GUIDELINES.md) | Identidad KronDocs, isotipo, paleta WCAG 2.2 AA, tipografía y recursos SVG. |
-| [Design System](docs/DESIGN_SYSTEM.md) | Tokens, Floating Glassmorphism, primitivas React y checklist de accesibilidad. |
+| [Design System](docs/DESIGN_SYSTEM.md) | Estética Quiet Enterprise: tokens claro/oscuro, contraste AA, glass controlado, primitivas React y checklist de accesibilidad. |
 | [Roadmap KronDocs](docs/ROADMAP.md) | Etapas, criterios de aceptación verificables y evidencia de entrega. |
 | [Arquitectura](docs/architecture.md) | Topología, límites de confianza, secuencia RAG/PDF y mapa de servicios. |
 | [Operación local](docs/operations.md) | Requisitos mínimos, modos de despliegue, respaldos, restauración, solución de problemas y desinstalación. |
