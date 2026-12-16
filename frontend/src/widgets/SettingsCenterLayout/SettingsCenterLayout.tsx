@@ -36,13 +36,13 @@ import {
   User,
   Users,
   X,
-} from "lucide-react";
+  type IconComponent,
+} from "@/shared/components/Icon";
 import {
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ComponentType,
   type PropsWithChildren,
 } from "react";
 import "./SettingsCenterLayout.css";
@@ -71,7 +71,7 @@ interface SettingsNavItem {
   route: string;
   label: string;
   keywords: string;
-  icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
+  icon: IconComponent;
   adminOnly?: boolean;
 }
 
@@ -520,7 +520,11 @@ export function SettingsCenterLayout({
                     className={`settings-nav-item ${isActive ? "active" : ""}`.trim()}
                     onClick={() => handleSelectSection(item.route)}
                   >
-                    <item.icon size={16} aria-hidden={true} />
+                    <item.icon
+                      size={16}
+                      weight={isActive ? "duotone" : "regular"}
+                      aria-hidden={true}
+                    />
                     <span>{item.label}</span>
                   </button>
                 );

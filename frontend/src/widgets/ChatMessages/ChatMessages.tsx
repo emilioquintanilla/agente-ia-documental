@@ -17,7 +17,7 @@ import {
   ListChecks,
   Loader2,
   Scale,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import type { ReactNode, RefObject } from "react";
 
 interface ChatMessagesProps {

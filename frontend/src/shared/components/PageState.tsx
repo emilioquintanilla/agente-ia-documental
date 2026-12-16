@@ -1,4 +1,4 @@
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "@/shared/components/Icon";
 import { Button } from "./Button/Button.tsx";
 export function PageState({
   title,

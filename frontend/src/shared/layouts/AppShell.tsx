@@ -5,7 +5,7 @@ import {
   SidebarResizeContext,
   useSidebarWidth,
 } from "@/shared/hooks/useSidebarWidth.ts";
-import { Bell, Menu, Plus } from "lucide-react";
+import { Bell, Menu, Plus } from "@/shared/components/Icon";
 import type { CSSProperties, PropsWithChildren, ReactNode } from "react";
 import { useEffect, useState } from "react";
 

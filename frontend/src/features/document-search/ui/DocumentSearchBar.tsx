@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Search } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 
 export function DocumentSearchBar({

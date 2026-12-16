@@ -1,4 +1,4 @@
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Monitor, Moon, Sun } from "@/shared/components/Icon";
 
 import type { ThemePreference } from "@/app/providers/ThemeProvider.tsx";
 
@@ -70,7 +70,11 @@ export function ThemeSwitcher({
             onClick={() => onChange(option.id)}
             title={`Tema: ${option.label}`}
           >
-            <Icon size={14} aria-hidden="true" />
+            <Icon
+              size={14}
+              weight={active ? "duotone" : "regular"}
+              aria-hidden="true"
+            />
             <span>{option.label}</span>
           </button>
         );

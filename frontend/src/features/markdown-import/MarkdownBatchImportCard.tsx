@@ -1,7 +1,7 @@
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { requireClient } from "@/shared/api/types.ts";
 import { Button } from "@/shared/components/Button/Button.tsx";
-import { FileArchive, FileText, Upload, X } from "lucide-react";
+import { FileArchive, FileText, Upload, X } from "@/shared/components/Icon";
 import { useRef, useState } from "react";
 
 export interface MarkdownBatchItem {

@@ -1,4 +1,4 @@
-import { History } from "lucide-react";
+import { History } from "@/shared/components/Icon";
 import { useState } from "react";
 
 import type { AgentRun } from "../types.ts";

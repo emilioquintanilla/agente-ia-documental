@@ -46,7 +46,7 @@ import {
   Save,
   Sparkles,
   Table2,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useCallback, useEffect, useState } from "react";
 
 const DELIVERABLE_TEMPLATES = [

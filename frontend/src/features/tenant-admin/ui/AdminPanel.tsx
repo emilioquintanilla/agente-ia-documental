@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import type { IconComponent } from "@/shared/components/Icon";
 import type { ReactNode } from "react";
 export function AdminPanel({
   children,
@@ -9,7 +9,7 @@ export function AdminPanel({
 }: {
   children: ReactNode;
   featured?: boolean;
-  icon: LucideIcon;
+  icon: IconComponent;
   title: string;
   subtitle: string;
 }) {

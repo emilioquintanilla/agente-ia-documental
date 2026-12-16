@@ -8,7 +8,7 @@ import {
   ShieldAlert,
   Square,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useState } from "react";
 
 import { SafeMarkdown } from "@/features/chat/ui/SafeMarkdown.tsx";

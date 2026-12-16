@@ -1,6 +1,6 @@
 import { appRoutes } from "@/app/router/routes.ts";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
-import { Search } from "lucide-react";
+import { Search } from "@/shared/components/Icon";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 export interface CommandItem {

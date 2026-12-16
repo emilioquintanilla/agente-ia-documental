@@ -48,7 +48,7 @@ import {
   Trash2,
   Upload,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import type { ChangeEvent, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 

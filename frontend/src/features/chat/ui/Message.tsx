@@ -8,7 +8,7 @@ import {
   MessageSquare,
   ShieldCheck,
   Sparkles,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useState } from "react";
 
 import { SafeMarkdown } from "./SafeMarkdown";

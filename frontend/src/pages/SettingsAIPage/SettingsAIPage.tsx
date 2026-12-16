@@ -17,7 +17,13 @@ import { Button } from "@/shared/components/Button/Button.tsx";
 import { PageState } from "@/shared/components/PageState.tsx";
 import { toError } from "@/shared/lib/errors.ts";
 import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
-import { Cpu, KeyRound, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  Cpu,
+  KeyRound,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from "@/shared/components/Icon";
 import { useCallback, useEffect, useState } from "react";
 import "./SettingsAIPage.css";
 

@@ -1,5 +1,5 @@
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
-import { Keyboard, X } from "lucide-react";
+import { Keyboard, X } from "@/shared/components/Icon";
 import { useEffect, useState } from "react";
 
 export function isShortcutsTriggerKey(event: {

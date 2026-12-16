@@ -8,7 +8,7 @@ import { LoginForm } from "@/features/auth/ui/LoginForm.tsx";
 import { Brand } from "@/shared/components/Brand/Brand.tsx";
 import { Button } from "@/shared/components/Button/Button.tsx";
 import { toError } from "@/shared/lib/errors.ts";
-import { FileText, Layers3, Search } from "lucide-react";
+import { FileText, Layers3, Search } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 
@@ -82,7 +82,7 @@ export function LoginPage() {
               <Layers3 size={30} />
             </div>
             <div className="login-art-layer login-art-layer--front">
-              <FileText size={48} strokeWidth={1.5} />
+              <FileText size={48} weight="duotone" />
             </div>
             <div className="login-art-layer login-art-layer--detail">
               <Search size={26} />

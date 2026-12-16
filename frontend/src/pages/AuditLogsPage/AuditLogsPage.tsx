@@ -16,7 +16,13 @@ import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { PageState } from "@/shared/components/PageState.tsx";
 import { toError } from "@/shared/lib/errors.ts";
 import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
-import { Download, Eye, RefreshCw, ShieldAlert, X } from "lucide-react";
+import {
+  Download,
+  Eye,
+  RefreshCw,
+  ShieldAlert,
+  X,
+} from "@/shared/components/Icon";
 import { useCallback, useDeferredValue, useEffect, useState } from "react";
 
 const PAGE_SIZE = 50;

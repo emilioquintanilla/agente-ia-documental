@@ -3,7 +3,7 @@ import type {
   Folder as FolderItem,
 } from "@/entities/document/model/types.ts";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
-import { Folder, X } from "lucide-react";
+import { Folder, X } from "@/shared/components/Icon";
 import type { LibraryPage } from "../library-controller.ts";
 import { LibraryPagination } from "./LibraryPagination.tsx";
 export function MoveDocumentModal({
