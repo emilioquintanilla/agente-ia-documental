@@ -1,6 +1,6 @@
 import { Button } from "@/shared/components/Button/Button.tsx";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
-import { X } from "lucide-react";
+import { X } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import { useRef, useState } from "react";
 

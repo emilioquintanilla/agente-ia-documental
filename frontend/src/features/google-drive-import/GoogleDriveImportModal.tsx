@@ -1,4 +1,4 @@
-import { Cloud, X } from "lucide-react";
+import { Cloud, X } from "@/shared/components/Icon";
 import { useEffect, useRef } from "react";
 import { ImportAttemptNotice } from "./ImportAttemptNotice.tsx";
 import type { DriveImportViewProps } from "./ui-types.ts";

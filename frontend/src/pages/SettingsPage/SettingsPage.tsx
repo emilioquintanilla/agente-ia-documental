@@ -40,7 +40,7 @@ import {
   Sun,
   Trash2,
   XCircle,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 interface SettingsPageProps {

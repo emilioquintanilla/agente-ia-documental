@@ -1,4 +1,4 @@
-import { Bot, Code2, MessageSquare } from "lucide-react";
+import { Bot, Code2, MessageSquare } from "@/shared/components/Icon";
 
 import type {
   AgentCapabilities,
@@ -39,7 +39,11 @@ export function AgentModeSelector({
         aria-pressed={mode === "chat"}
         onClick={() => onModeChange("chat")}
       >
-        <MessageSquare size={14} aria-hidden="true" />
+        <MessageSquare
+          size={14}
+          weight={mode === "chat" ? "duotone" : "regular"}
+          aria-hidden="true"
+        />
         Chat
       </button>
       <button
@@ -48,7 +52,11 @@ export function AgentModeSelector({
         aria-pressed={mode === "agent"}
         onClick={() => onModeChange("agent")}
       >
-        <Bot size={14} aria-hidden="true" />
+        <Bot
+          size={14}
+          weight={mode === "agent" ? "duotone" : "regular"}
+          aria-hidden="true"
+        />
         Agente
       </button>
       {capabilities.code_mode_enabled && (
@@ -58,7 +66,11 @@ export function AgentModeSelector({
           aria-pressed={mode === "code_mode"}
           onClick={() => onModeChange("code_mode")}
         >
-          <Code2 size={14} aria-hidden="true" />
+          <Code2
+            size={14}
+            weight={mode === "code_mode" ? "duotone" : "regular"}
+            aria-hidden="true"
+          />
           Code Mode
         </button>
       )}

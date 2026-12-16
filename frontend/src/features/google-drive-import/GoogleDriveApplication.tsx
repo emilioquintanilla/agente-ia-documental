@@ -1,4 +1,4 @@
-import { ChevronRight, Cloud, ShieldCheck, X } from "lucide-react";
+import { ChevronRight, Cloud, ShieldCheck, X } from "@/shared/components/Icon";
 import { ImportAttemptNotice } from "./ImportAttemptNotice.tsx";
 import type { DriveImportViewProps } from "./ui-types.ts";
 export function GoogleDriveApplication({

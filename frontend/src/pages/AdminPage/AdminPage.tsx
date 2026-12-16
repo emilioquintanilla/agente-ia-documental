@@ -42,7 +42,7 @@ import {
   Sparkles,
   UserPlus,
   UsersRound,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./AdminPage.css";

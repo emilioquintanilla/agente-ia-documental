@@ -1,6 +1,6 @@
 import type { Credentials } from "@/entities/auth/model/types.ts";
 import { Button } from "@/shared/components/Button/Button.tsx";
-import { LockKeyhole, UserRound } from "lucide-react";
+import { LockKeyhole, UserRound } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import { useState } from "react";
 

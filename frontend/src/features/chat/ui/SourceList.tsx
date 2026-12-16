@@ -1,5 +1,5 @@
 import type { Source } from "@/entities/conversation/model/types.ts";
-import { FileText, ShieldCheck } from "lucide-react";
+import { FileText, ShieldCheck } from "@/shared/components/Icon";
 
 import {
   extractSourcePage,

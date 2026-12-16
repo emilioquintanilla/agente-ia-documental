@@ -39,7 +39,7 @@ import {
   Layers,
   MessageSquare,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export function ChatPage({ onNavigate }: PageProps) {

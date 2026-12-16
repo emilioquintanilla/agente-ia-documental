@@ -17,7 +17,7 @@ import { useDriveConnection } from "@/features/google-drive-import/useDriveConne
 import { useDriveImport } from "@/features/google-drive-import/useDriveImport.ts";
 import { MarkdownBatchImportCard } from "@/features/markdown-import/MarkdownBatchImportCard.tsx";
 import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "@/shared/components/Icon";
 import { useEffect, useState } from "react";
 
 export function ApplicationsPage({

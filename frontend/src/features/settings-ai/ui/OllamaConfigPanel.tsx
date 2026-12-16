@@ -12,7 +12,12 @@ import {
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { Button } from "@/shared/components/Button/Button.tsx";
 import { toError } from "@/shared/lib/errors.ts";
-import { Cpu, Download, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  Cpu,
+  Download,
+  RefreshCw,
+  ShieldCheck,
+} from "@/shared/components/Icon";
 import { useCallback, useEffect, useState } from "react";
 
 export function OllamaConfigPanel({

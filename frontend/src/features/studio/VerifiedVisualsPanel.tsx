@@ -1,4 +1,4 @@
-import { BarChart3, Network } from "lucide-react";
+import { BarChart3, Network } from "@/shared/components/Icon";
 import type { VerifiedEvidenceRow } from "./studioExport.ts";
 
 export interface ConceptNode {

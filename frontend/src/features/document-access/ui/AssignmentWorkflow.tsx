@@ -2,7 +2,7 @@ import type { DocumentItem } from "@/entities/document/model/types.ts";
 import type { listUsers } from "@/features/auth/api/user-management.api.ts";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { formatDate } from "@/shared/utils/format.ts";
-import { X } from "lucide-react";
+import { X } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import type { Assignment } from "../api/document-access.api.ts";
 interface AssignmentForm {

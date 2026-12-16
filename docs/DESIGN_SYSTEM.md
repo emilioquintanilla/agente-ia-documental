@@ -147,6 +147,7 @@ Los alias heredados `--glass`, `--glass-strong` y `--glass-blur` quedan **opacos
 | **`ThemeSwitcher`** | Selector de 3 estados (`Oscuro · Claro · Sistema`) | Colapsa a botón de alternancia rápida cuando el sidebar está contraído |
 | **`ModalDialog`** | Contenedor modal nativo accesible | Gestión de foco, cierre por `Escape` y restitución al disparador |
 | **`FloatingPortal`** | Menús y popovers flotantes opacos | Superficie `.floating-portal-surface`, cierre por scroll externo, clic fuera o `Escape` |
+| **`Icon`** | Adaptador único sobre `@phosphor-icons/react` | Exportaciones nombradas estrictas (tree-shaking), `weight="regular"` por defecto y `weight="duotone"` en estados activos o destacados |
 
 ---
 
@@ -158,7 +159,7 @@ Los alias heredados `--glass`, `--glass-strong` y `--glass-blur` quedan **opacos
 4. **Navegación rápida (`Ctrl+K`):** atajo o botón del sidebar; respeta permisos efectivos y anuncia selección con roles `listbox`/`option`.
 5. **Vigencia documental:** los chips de vigencia usan los tokens `--status-ok-*`, `--status-warn-*` y `--status-alert-*` (texto `fg` sobre `bg`).
 
-_Pendiente PR C:_ columna de chat de `720 px`, mensajes del asistente sin caja, burbuja de usuario a la derecha, citas como píldoras `--accent-tint`, resaltado de fragmento (`--status-warn-bg` + borde izquierdo `--status-warn-solid`), estado de búsqueda RAG sin spinner genérico y confirmación verde al copiar. _Pendiente PR B:_ iconos `@phosphor-icons/react` (`regular` en navegación y controles, `duotone` en activo/destacado).
+_Pendiente PR C:_ columna de chat de `720 px`, mensajes del asistente sin caja, burbuja de usuario a la derecha, citas como píldoras `--accent-tint`, resaltado de fragmento (`--status-warn-bg` + borde izquierdo `--status-warn-solid`), estado de búsqueda RAG sin spinner genérico y confirmación verde al copiar.
 
 ---
 

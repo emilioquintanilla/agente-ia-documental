@@ -1,5 +1,5 @@
 import type { Transfer } from "@/features/transfers/api/transfers.api.ts";
-import { Download, UploadCloud, X } from "lucide-react";
+import { Download, UploadCloud, X } from "@/shared/components/Icon";
 import { ModalDialog } from "../ModalDialog.tsx";
 interface TransferModalProps {
   error?: string;

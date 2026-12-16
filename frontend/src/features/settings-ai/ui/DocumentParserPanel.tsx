@@ -7,7 +7,7 @@ import {
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { Button } from "@/shared/components/Button/Button.tsx";
 import { toError } from "@/shared/lib/errors.ts";
-import { FileCog, Lock } from "lucide-react";
+import { FileCog, Lock } from "@/shared/components/Icon";
 import { useCallback, useEffect, useState } from "react";
 
 interface DocumentParserPanelProps {

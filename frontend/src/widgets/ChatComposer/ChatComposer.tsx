@@ -2,7 +2,14 @@ import {
   SUPPORTED_DOCUMENT_ACCEPT,
   SUPPORTED_DOCUMENT_FORMATS_LABEL,
 } from "@/features/documents/lib/supported-formats.ts";
-import { FileText, Mic, Plus, Send, Square, Trash2 } from "lucide-react";
+import {
+  FileText,
+  Mic,
+  Plus,
+  Send,
+  Square,
+  Trash2,
+} from "@/shared/components/Icon";
 import type { ChangeEvent, KeyboardEvent, ReactNode, RefObject } from "react";
 import { useDictation } from "./useDictation.ts";
 

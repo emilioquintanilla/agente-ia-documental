@@ -15,7 +15,7 @@ import { CommandPalette } from "@/widgets/CommandPalette/CommandPalette.tsx";
 import { NotificationsBell } from "@/widgets/NotificationsBell/NotificationsBell.tsx";
 import { QuickGuideModal } from "@/widgets/QuickGuideModal/QuickGuideModal.tsx";
 import { ShortcutsModal } from "@/widgets/ShortcutsModal/ShortcutsModal.tsx";
-import { Eye } from "lucide-react";
+import { Eye } from "@/shared/components/Icon";
 import { lazy, Suspense, useEffect } from "react";
 import { useAuthContext } from "./providers/AuthProvider";
 import { appRoutes } from "./router/routes";

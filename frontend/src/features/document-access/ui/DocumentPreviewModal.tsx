@@ -52,7 +52,7 @@ import {
   Sparkles,
   Upload,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import {
   useCallback,
   useEffect,

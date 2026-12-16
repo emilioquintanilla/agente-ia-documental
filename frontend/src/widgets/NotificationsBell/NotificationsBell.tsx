@@ -4,7 +4,7 @@ import { appRoutes } from "@/app/router/routes.ts";
 import { FloatingPortal } from "@/shared/components/FloatingPortal/FloatingPortal.tsx";
 import { useMediaQuery } from "@/shared/hooks/useMediaQuery.ts";
 import { formatDate } from "@/shared/utils/format.ts";
-import { Bell, Check, RefreshCw, X } from "lucide-react";
+import { Bell, Check, RefreshCw, X } from "@/shared/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 

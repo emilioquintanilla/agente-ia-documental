@@ -6,7 +6,7 @@ import {
   FileCheck2,
   ShieldCheck,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useEffect, useState } from "react";
 
 export function QuickGuideModal() {

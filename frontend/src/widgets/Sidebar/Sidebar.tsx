@@ -43,7 +43,7 @@ import {
   Sun,
   Trash2,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 interface SidebarProps {
@@ -387,7 +387,11 @@ export function Sidebar({
             title={item.label}
             type="button"
           >
-            <item.icon size={17} />
+            <item.icon
+              size={17}
+              weight={activeRoute === item.route ? "duotone" : "regular"}
+              aria-hidden="true"
+            />
             <span>{item.label}</span>
           </button>
         ))}

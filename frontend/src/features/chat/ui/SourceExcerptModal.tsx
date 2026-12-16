@@ -8,7 +8,7 @@ import {
   FileText,
   ShieldCheck,
   X,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useEffect, useRef, useState } from "react";
 
 export function extractSourcePage(source: Source): number | null {

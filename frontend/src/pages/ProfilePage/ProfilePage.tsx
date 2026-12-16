@@ -22,7 +22,7 @@ import {
   Save,
   UploadCloud,
   User,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import type { ChangeEvent, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import "./ProfilePage.css";

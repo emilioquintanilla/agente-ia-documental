@@ -17,7 +17,7 @@ import {
   Send,
   Star,
   Trash2,
-} from "lucide-react";
+} from "@/shared/components/Icon";
 import { useRef, useState } from "react";
 type DocumentAction = (document: DocumentItem) => void;
 interface DocumentResultCardProps {
