@@ -26,7 +26,6 @@ import {
   removeRemoteConversationDocument,
   updateRemoteConversation,
 } from "@/features/conversations/api/conversations.api";
-import { isVisibleRecentConversation } from "@/features/conversations/lib/groupConversations.ts";
 import { buildChatSelection } from "@/features/document-search/api/document-search.api";
 import { buildConversationTitle } from "@/shared/utils/text.ts";
 
@@ -102,11 +101,7 @@ export function useConversations(
   const [draftConversation, setDraftConversation] = useState<Conversation>(() =>
     createDraftConversation(),
   );
-  const [activeId, setActiveId] = useState<string | null>(() => {
-    if (!enabled || !scope) return null;
-    const initial = loadConversations(scope);
-    return initial.find(isVisibleRecentConversation)?.id || null;
-  });
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState("");
   const [historyRequest, setHistoryRequest] = useState<{
@@ -134,7 +129,7 @@ export function useConversations(
   const activeConversationRef = useRef(activeConversation);
   activeConversationRef.current = activeConversation;
 
-  // Reset cleanly on logout, user switch, or tenant switch
+  // Reset cleanly on logout, user switch, or tenant switch (always start on a fresh draft chat)
   useEffect(() => {
     pendingMaterializeRef.current = null;
     setSyncError("");
@@ -150,9 +145,7 @@ export function useConversations(
 
     const nextConversations = loadConversations(scope);
     setConversations(nextConversations);
-    setActiveId(
-      nextConversations.find(isVisibleRecentConversation)?.id || null,
-    );
+    setActiveId(null);
   }, [enabled, scope]);
 
   useEffect(() => {
@@ -230,21 +223,27 @@ export function useConversations(
         }
 
         if (!isMounted) return;
-        setConversations(remoteConversations);
+        const currentActiveId = activeIdRef.current;
+        const activeInFlight =
+          currentActiveId &&
+          currentActiveId !== draftRef.current.id &&
+          !remoteConversations.some((item) => item.id === currentActiveId)
+            ? conversationsRef.current.find(
+                (item) => item.id === currentActiveId,
+              ) || null
+            : null;
+        const mergedConversations = activeInFlight
+          ? [activeInFlight, ...remoteConversations]
+          : remoteConversations;
+        setConversations(mergedConversations);
         setActiveId((current) => {
-          if (current === draftRef.current.id) return null;
-          if (
-            current &&
-            remoteConversations.some((item) => item.id === current)
-          ) {
+          if (!current || current === draftRef.current.id) return null;
+          if (mergedConversations.some((item) => item.id === current)) {
             return current;
           }
-          const firstReal =
-            remoteConversations.find(isVisibleRecentConversation) ||
-            remoteConversations[0];
-          return firstReal?.id || null;
+          return null;
         });
-        saveConversations(remoteConversations, scope);
+        saveConversations(mergedConversations, scope);
       } catch (caughtError) {
         const requestError = toError(caughtError);
         if (isMounted) setSyncError(requestError.message);

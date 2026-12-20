@@ -33,6 +33,7 @@ async function prepare(page, respond) {
     throw new Error(`Unexpected fixture request: ${path}`);
   });
   await page.goto("/chat");
+  await page.getByRole("button", { name: "Chat sintético", exact: true }).click();
   await expect(page.getByText("Respuesta sintética", { exact: true })).toBeVisible();
   return errors;
 }

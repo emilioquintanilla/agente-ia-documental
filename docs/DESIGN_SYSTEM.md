@@ -153,13 +153,17 @@ Los alias heredados `--glass`, `--glass-strong` y `--glass-blur` quedan **opacos
 
 ## 8. Patrones UX/UI de Inteligencia Documental
 
-1. **Workspace orientado a fuentes:** el estado inicial del chat guía con acciones concretas; cada afirmación citada `[Fuente N]` es un chip interactivo (`--verified-source`) que despliega el fragmento exacto en **Fuentes verificadas**.
-2. **Lectura editorial confortable:** el botón **Lectura** (`aria-pressed`) alterna `Source Serif 4` a `15.5 px`, `line-height: 1.78` y medida de `68ch`.
-3. **Orquestación agéntica y Code Mode (HITL):** selector en píldora `Chat · Agente · Code Mode`; `AgentRunPanel` con `Badge` semánticos y aprobación humana destacada con superficie `warning`.
-4. **Navegación rápida (`Ctrl+K`):** atajo o botón del sidebar; respeta permisos efectivos y anuncia selección con roles `listbox`/`option`.
-5. **Vigencia documental:** los chips de vigencia usan los tokens `--status-ok-*`, `--status-warn-*` y `--status-alert-*` (texto `fg` sobre `bg`).
-
-_Pendiente PR C:_ columna de chat de `720 px`, mensajes del asistente sin caja, burbuja de usuario a la derecha, citas como píldoras `--accent-tint`, resaltado de fragmento (`--status-warn-bg` + borde izquierdo `--status-warn-solid`), estado de búsqueda RAG sin spinner genérico y confirmación verde al copiar.
+1. **Workspace orientado a fuentes:** al abrir la aplicación se presenta un **chat nuevo limpio** (Empty State centrado con tarjetas discretas de inicio; en modo oscuro incluye un resplandor radial azulado muy sutil en la base con `pointer-events: none`), manteniendo el historial de chats recientes accesible en la barra lateral.
+2. **Columna de lectura y asimetría (`chat.css`):** columna centrada de `720 px` (`max-width: 720px`) compartida entre mensajes y compositor; los mensajes del usuario se presentan en una burbuja compacta a la derecha (`--bg-canvas`, radio `18 px`) y las respuestas de KronDocs se renderizan sin caja directamente sobre `--bg-surface` con `24 px` de separación vertical.
+3. **Citas, extractos y micro-interacciones:**
+   - Cada afirmación citada `[Fuente N]` es una píldora clicable (`--accent-tint` / `--accent-primary`) que abre el panel de **Fuentes verificadas** con el extracto resaltado (`--status-warn-bg` + borde izquierdo `3 px solid var(--status-warn-solid)`).
+   - El estado de búsqueda RAG anuncia `role="status"` con un punto de pulso sutil (`Buscando en tus documentos…`), sin *spinner* genérico y respetando `prefers-reduced-motion`.
+   - El botón **Copiar** (en mensajes y en el visor de extractos) confirma con el ícono `Check` en `--status-ok-fg` durante `2000 ms` y limpia el temporizador al desmontar.
+4. **Markdown limpio:** tablas (`.md-table`) sin bordes verticales (solo separadores horizontales hairline) dentro de un contenedor `.ui-table-scroll` con desplazamiento horizontal contenido en móvil; bloques citados `> ` estilizados como *callouts* `.md-callout` con borde izquierdo `--accent-primary`.
+5. **Lectura editorial confortable:** el botón **Lectura** (`aria-pressed`) alterna `Source Serif 4` a `15.5 px`, `line-height: 1.78` y medida de `68ch`.
+6. **Orquestación agéntica y Code Mode (HITL):** selector en píldora `Chat · Agente · Code Mode`; `AgentRunPanel` con `Badge` semánticos y aprobación humana destacada con superficie `warning`.
+7. **Navegación rápida (`Ctrl+K`):** atajo o botón del sidebar; respeta permisos efectivos y anuncia selección con roles `listbox`/`option`.
+8. **Vigencia documental:** los chips de vigencia usan los tokens `--status-ok-*`, `--status-warn-*` y `--status-alert-*` (texto `fg` sobre `bg`).
 
 ---
 
