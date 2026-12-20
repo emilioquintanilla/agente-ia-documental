@@ -3,13 +3,14 @@ import { Badge } from "@/shared/components/Badge/Badge.tsx";
 import { brandSymbolUrl } from "@/shared/components/Brand/Brand.tsx";
 import {
   BookOpen,
+  Check,
+  Copy,
   FileDown,
   Loader2,
-  MessageSquare,
   ShieldCheck,
   Sparkles,
 } from "@/shared/components/Icon";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { SafeMarkdown } from "./SafeMarkdown";
 import { SourceExcerptModal } from "./SourceExcerptModal";
@@ -31,38 +32,66 @@ export function Message({
     null,
   );
   const [editorialReading, setEditorialReading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const sources = message.sources || [];
   const sourceCount = sources.length;
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyMessage() {
+    const text = (message.content || "").trim();
+    if (!text || typeof navigator === "undefined" || !navigator.clipboard) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
   return (
     <article className={`message ${message.role}`}>
-      <div className="avatar" aria-hidden="true">
-        {isAssistant ? (
+      {isAssistant && (
+        <div className="avatar" aria-hidden="true">
           <img src={brandSymbolUrl} alt="" />
-        ) : (
-          <MessageSquare size={18} />
-        )}
-      </div>
+        </div>
+      )}
       <div className="bubble">
-        <div className="message-meta-row">
-          <div className="message-meta">{isAssistant ? "KronDocs" : "Tú"}</div>
-          {isAssistant && (
+        {isAssistant && (
+          <div className="message-meta-row">
+            <div className="message-meta">KronDocs</div>
             <Badge
               variant="ai"
               icon={<Sparkles size={11} aria-hidden="true" />}
             >
               IA Documental
             </Badge>
-          )}
-          {isAssistant && sourceCount > 0 && (
-            <Badge
-              variant="verified"
-              icon={<ShieldCheck size={11} aria-hidden="true" />}
-            >
-              {sourceCount} {sourceCount === 1 ? "fuente" : "fuentes"}
-            </Badge>
-          )}
-        </div>
+            {sourceCount > 0 && (
+              <Badge
+                variant="verified"
+                icon={<ShieldCheck size={11} aria-hidden="true" />}
+              >
+                {sourceCount} {sourceCount === 1 ? "fuente" : "fuentes"}
+              </Badge>
+            )}
+          </div>
+        )}
         <div
           className={`message-text ${isAssistant && editorialReading ? "reading-mode-serif" : ""}`.trim()}
         >
@@ -79,6 +108,28 @@ export function Message({
         </div>
         {isAssistant && (
           <div className="message-actions">
+            <button
+              className={`message-export-button ${copied ? "is-copied" : ""}`.trim()}
+              type="button"
+              onClick={handleCopyMessage}
+              aria-label={
+                copied
+                  ? "Respuesta copiada al portapapeles"
+                  : "Copiar respuesta"
+              }
+              title="Copiar respuesta"
+            >
+              {copied ? (
+                <Check
+                  size={15}
+                  className="copy-success-icon"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Copy size={15} aria-hidden="true" />
+              )}
+              {copied ? "Copiado" : "Copiar"}
+            </button>
             <button
               className={`message-export-button ${editorialReading ? "is-active" : ""}`.trim()}
               type="button"

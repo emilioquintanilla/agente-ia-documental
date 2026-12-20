@@ -15,7 +15,6 @@ import {
   ClipboardList,
   FileText,
   ListChecks,
-  Loader2,
   Scale,
 } from "@/shared/components/Icon";
 import type { ReactNode, RefObject } from "react";
@@ -173,9 +172,11 @@ export function ChatMessages({
           <div className="avatar" aria-hidden="true">
             <img src={brandSymbolUrl} alt="" />
           </div>
-          <div className="bubble typing" role="status">
-            <Loader2 size={18} />
-            Procesando...
+          <div className="bubble typing chat-thinking" role="status">
+            <span className="chat-thinking-dot" aria-hidden="true" />
+            <span className="chat-thinking-label">
+              Buscando en tus documentos…
+            </span>
           </div>
         </article>
       )}

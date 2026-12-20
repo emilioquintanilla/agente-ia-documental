@@ -173,6 +173,11 @@ test("KronDocs defaults to dark mode, loads SVG brand isotipo, switches themes, 
     .evaluate((img) => img.complete && img.naturalWidth > 0);
   expect(brandLoaded).toBe(true);
 
+  await expect(page.locator(".chat.starter-state")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Consulta normativa", exact: true })
+    .click();
+
   const editorialBtn = page.getByRole("button", { name: "Lectura" });
   await expect(editorialBtn).toBeVisible();
   await editorialBtn.click();

@@ -166,3 +166,51 @@ test("SafeMarkdown normalizes dagger and range citation variants (including insi
     await server.close();
   }
 });
+
+test("SafeMarkdown renders > callout blocks with inline formatting, citations, and XSS escaping", async () => {
+  const server = await createServer({
+    configFile: false,
+    plugins: [react()],
+    resolve: {
+      alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) },
+    },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+  });
+  try {
+    const { SafeMarkdown } = await server.ssrLoadModule(
+      "/src/features/chat/ui/SafeMarkdown.tsx",
+    );
+    const md = [
+      "> **Control interno:** Verificar vigencia [Fuente 1].",
+      "> Sin HTML inseguro <img src=x onerror=alert(1)>.",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(
+      React.createElement(SafeMarkdown, {
+        content: md,
+        sourceCount: 1,
+        sources: [
+          {
+            documentId: "d1",
+            chunkId: "c1",
+            content: "Extracto 1",
+            score: 0.92,
+            filename: "manual.pdf",
+            section: "Control",
+          },
+        ],
+        onCitationClick: () => {},
+      }),
+    );
+
+    assert.match(html, /<blockquote class="md-callout">/);
+    assert.match(html, /<strong>Control interno:<\/strong>/);
+    assert.match(html, /class="citation-chip"/);
+    assert.doesNotMatch(html, /<img\b/i);
+    assert.match(html, /&lt;img /);
+  } finally {
+    await server.close();
+  }
+});

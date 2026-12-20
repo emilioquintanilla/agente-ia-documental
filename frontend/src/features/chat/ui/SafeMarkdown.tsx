@@ -194,6 +194,7 @@ function isBlockBoundary(lines: string[], idx: number): boolean {
     return true;
   }
   if (UNORDERED_ITEM_RE.test(raw) || ORDERED_ITEM_RE.test(raw)) return true;
+  if (/^>\s?/.test(trimmed)) return true;
   return false;
 }
 
@@ -275,6 +276,21 @@ export function SafeMarkdown({
     if (HR_LINE_RE.test(trimmed)) {
       blocks.push(<hr key={`hr-${blockKey++}`} className="md-divider" />);
       i += 1;
+      continue;
+    }
+
+    // Callout / blockquote (> ...)
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <blockquote key={`bq-${blockKey++}`} className="md-callout">
+          {renderInlineMarkdown(quoteLines.join(" "), inlineOpts)}
+        </blockquote>,
+      );
       continue;
     }
 

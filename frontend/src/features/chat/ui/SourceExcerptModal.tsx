@@ -58,6 +58,7 @@ export function SourceExcerptModal({
   onOpenSource?: (source: Source) => void;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
 
   const isOpen =
@@ -66,7 +67,19 @@ export function SourceExcerptModal({
 
   useEffect(() => {
     setCopied(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
   }, [activeIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -115,6 +128,13 @@ export function SourceExcerptModal({
     try {
       await navigator.clipboard.writeText(excerpt);
       setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {
       setCopied(false);
     }
@@ -228,11 +248,20 @@ export function SourceExcerptModal({
             {excerpt && (
               <button
                 type="button"
-                className="source-drawer-btn"
+                className={`source-drawer-btn ${copied ? "is-copied" : ""}`.trim()}
                 onClick={handleCopy}
+                aria-label={
+                  copied
+                    ? "Extracto copiado al portapapeles"
+                    : "Copiar extracto"
+                }
               >
                 {copied ? (
-                  <Check size={15} aria-hidden="true" />
+                  <Check
+                    size={15}
+                    className="copy-success-icon"
+                    aria-hidden="true"
+                  />
                 ) : (
                   <Copy size={15} aria-hidden="true" />
                 )}
