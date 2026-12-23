@@ -18,7 +18,9 @@ CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]
 FROM base AS audit
 RUN python -m pip freeze --all --exclude pip > /tmp/runtime-packages.txt
 RUN python -m pip install --no-cache-dir pip-audit==2.10.1
-CMD ["pip-audit", "--disable-pip", "--no-deps", "--cache-dir", "/tmp/pip-audit-cache", "-r", "/tmp/runtime-packages.txt"]
+# Temporary exception: CVE-2026-137940 (pillow 13.0.0 ImageMath/TIFF) has no PyPI fix yet (planned for 13.1.0);
+# KronDocs never uses PIL.ImageMath or TIFF inputs. Remove once pillow>=13.1.0 is released.
+CMD ["pip-audit", "--disable-pip", "--no-deps", "--ignore-vuln", "CVE-2026-137940", "--cache-dir", "/tmp/pip-audit-cache", "-r", "/tmp/runtime-packages.txt"]
 
 FROM base AS runtime
 RUN python -m pip check && python -m pip uninstall -y pip && rm -rf /usr/local/lib/python3.12/ensurepip
