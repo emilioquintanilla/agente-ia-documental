@@ -285,7 +285,7 @@ def test_concurrent_mutations_serialize_without_partial_effects(workflow, race):
         assert counts(workflow) == (1, expected, expected, expected)
 
 
-def test_conformity_records_document_version_lifecycle_sha256_and_supports_approved_state(workflow):
+def test_conformity_records_document_version_lifecycle_sha256_and_supports_accepted_state(workflow):
     sha = "a" * 64
     change(
         workflow,
@@ -294,7 +294,9 @@ def test_conformity_records_document_version_lifecycle_sha256_and_supports_appro
         id=workflow.documents["owned"],
     )
     assignment_id = workflow.assign().json()["assignment_id"]
-    change(workflow, "UPDATE document_assignments SET status = 'APPROVED' WHERE assignment_id = :id", id=assignment_id)
+    accepted = workflow.post(f"assignments/{assignment_id}/accept", "recipient")
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "ACCEPTED"
 
     signed = workflow.post(
         f"assignments/{assignment_id}/sign",
@@ -339,14 +341,14 @@ def test_conformity_records_document_version_lifecycle_sha256_and_supports_appro
         assert reassign_audit.metadata_["previous_signed_at"]
 
 
-def test_reject_trims_reason_and_enforces_max_length(workflow):
+def test_reject_trims_reason_and_respects_contract_limit(workflow):
     assignment_id = workflow.assign().json()["assignment_id"]
     too_long = workflow.post(
         f"assignments/{assignment_id}/reject",
         "recipient",
-        {"reason": "x" * 501},
+        {"reason": "x" * 2001},
     )
-    assert too_long.status_code == 400
+    assert too_long.status_code == 422
 
     rejected = workflow.post(
         f"assignments/{assignment_id}/reject",

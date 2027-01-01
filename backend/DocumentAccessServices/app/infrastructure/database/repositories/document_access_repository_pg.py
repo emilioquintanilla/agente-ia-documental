@@ -376,16 +376,10 @@ class DocumentAccessRepositoryPg:
                 raise ValidationError("Unsupported assignment action.")
             normalized_reason = reason.strip() if isinstance(reason, str) else None
             normalized_signature = signature_value.strip() if isinstance(signature_value, str) else None
-            if status == "REJECTED":
-                if not normalized_reason:
-                    raise ValidationError("A rejection reason is required.")
-                if len(normalized_reason) > 500:
-                    raise ValidationError("Rejection reason must be 500 characters or fewer.")
-            if status == "SIGNED":
-                if not normalized_signature:
-                    raise ValidationError("A signature value is required.")
-                if len(normalized_signature) > 255:
-                    raise ValidationError("Signature value must be 255 characters or fewer.")
+            if status == "REJECTED" and not normalized_reason:
+                raise ValidationError("A rejection reason is required.")
+            if status == "SIGNED" and not normalized_signature:
+                raise ValidationError("A signature value is required.")
             if assignment.status == status:
                 if status == "SIGNED" and assignment.signature_value != normalized_signature:
                     raise ConflictError("Assignment already has a different signature.")
