@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     auth_jwt_algorithm: str = "RS256"
     auth_identity_url: str = "http://127.0.0.1:8001/api/users/me/"
 
+    shared_embedding_service_url: str = ""
+    shared_embedding_internal_token: str = ""
+    shared_embedding_timeout_seconds: float = Field(default=10.0, gt=0)
+
 
 @lru_cache
 def get_settings() -> Settings:

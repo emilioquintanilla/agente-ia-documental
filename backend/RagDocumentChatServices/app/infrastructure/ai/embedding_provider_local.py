@@ -1,18 +1,28 @@
-from functools import lru_cache
 from os import environ
-
-from sentence_transformers import SentenceTransformer
+import threading
+from typing import Any
 
 from app.shared.errors import ExternalServiceError
 
-@lru_cache(maxsize=1)
-def _load_model() -> SentenceTransformer:
-    return SentenceTransformer(
-        environ.get("E5_MODEL_DIR", "/opt/e5-model"),
-        device="cpu",
-        local_files_only=True,
-        model_kwargs={"use_safetensors": True},
-    )
+_model_lock = threading.Lock()
+_cached_model: Any | None = None
+
+
+def _load_model():
+    global _cached_model
+    if _cached_model is not None:
+        return _cached_model
+    with _model_lock:
+        if _cached_model is None:
+            from sentence_transformers import SentenceTransformer
+
+            _cached_model = SentenceTransformer(
+                environ.get("E5_MODEL_DIR", "/opt/e5-model"),
+                device="cpu",
+                local_files_only=True,
+                model_kwargs={"use_safetensors": True},
+            )
+    return _cached_model
 
 
 class LocalEmbeddingProvider:
