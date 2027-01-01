@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     document_parser_timeout_seconds: int = Field(default=300, gt=0)
     mineru_home: str = "/app/mineru_home"
     mineru_model_source: str = "local"
+    embedding_internal_token: str = ""
 
     @model_validator(mode="after")
     def validate_chunk_overlap(self):

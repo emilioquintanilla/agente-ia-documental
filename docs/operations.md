@@ -160,6 +160,39 @@ No requiere nuevas migraciones SQL (usa la columna existente `filename` preserva
 docker compose --env-file .env -f compose.yaml run --rm --no-deps embedding-db-role
 ```
 
+### Embedding de consulta compartido (`POST /api/v1/internal/embed-query`, ahorro de ~600 MB de RAM)
+
+Por defecto (`SHARED_EMBEDDING_SERVICE_URL` vacío), `rag-document-chat-service` usa su propio modelo E5 local y el endpoint interno responde `503` (*fail-closed*) si `EMBEDDING_INTERNAL_TOKEN` no está configurado. Para ahorrar ~600 MB de RAM en servidores como AWS Lightsail sin cargar una segunda copia de PyTorch/E5 en el contenedor de chat:
+
+1. Genera un token interno aleatorio fuerte en el servidor (nunca lo subas a Git):
+
+```bash
+openssl rand -hex 32
+```
+
+2. Añade estas 4 variables al `.env` del servidor usando el mismo token generado:
+
+```dotenv
+EMBEDDING_INTERNAL_TOKEN=<token-generado>
+SHARED_EMBEDDING_SERVICE_URL=http://rag-document-embedding-service:8000
+SHARED_EMBEDDING_INTERNAL_TOKEN=<token-generado>
+SHARED_EMBEDDING_TIMEOUT_SECONDS=10
+```
+
+3. Recrea únicamente los dos servicios afectados (sin tocar PostgreSQL ni volúmenes):
+
+```bash
+docker compose --env-file .env -f compose.yaml up -d --no-deps --build rag-document-embedding-service rag-document-chat-service
+```
+
+4. Realiza una consulta en el chat y verifica el ahorro de RAM con `docker stats`:
+
+```bash
+docker stats --no-stream rag-document-chat-service rag-document-embedding-service
+```
+
+`rag-document-chat-service` debe permanecer alrededor de ~80–150 MB de RAM (sin importar `sentence_transformers` ni cargar `/opt/e5-model`), mientras `rag-document-embedding-service` atiende `/api/v1/internal/embed-query` únicamente por la red interna de Docker.
+
 ## Resiliencia, solución de problemas y desinstalación segura
 
 - **Caída temporal de PostgreSQL:** los servicios FastAPI exponen `/api/v1/health/db` y reconectan mediante `pool_pre_ping`; si un contenedor queda `unhealthy`, revisa `docker compose logs postgres` y reinicia con `docker compose up -d`.
