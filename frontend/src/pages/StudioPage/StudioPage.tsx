@@ -12,8 +12,6 @@ import {
   DOCUMENT_RENAMED_EVENT,
   type DocumentRenamedDetail,
 } from "@/features/documents/lib/document-title.ts";
-import { InteractiveQuizPanel } from "@/features/studio/InteractiveQuizPanel.tsx";
-import { OfflineFlashcardDeck } from "@/features/studio/OfflineFlashcardDeck.tsx";
 import {
   cancelStudioJob,
   createStudioArtifact,
@@ -670,8 +668,6 @@ export function StudioPage({ onNavigate }: PageProps) {
                 </>
               )}
             </section>
-            <OfflineFlashcardDeck />
-            <InteractiveQuizPanel />
           </div>
         )}
       </main>

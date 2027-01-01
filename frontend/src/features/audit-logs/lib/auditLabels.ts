@@ -12,7 +12,12 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   DOCUMENT_MARKDOWN_EDITED: "Edición de Markdown",
   DOCUMENT_REPROCESSED: "Reprocesamiento documental",
   DOCUMENT_ASSIGNED: "Asignación de documento",
-  DOCUMENT_SIGNED: "Firma de documento",
+  DOCUMENT_REASSIGNED: "Reasignación de documento",
+  DOCUMENT_SIGNED: "Conformidad interna registrada",
+  DOCUMENT_ASSIGNMENT_ACCEPTED: "Aprobación de asignación",
+  DOCUMENT_ASSIGNMENT_REJECTED: "Rechazo de asignación",
+  DOCUMENT_ASSIGNMENT_SIGNED: "Conformidad interna registrada",
+  DOCUMENT_ASSIGNMENT_CANCELLED: "Cancelación de asignación",
   ai_settings_write: "Actualización de configuración IA",
   ai_settings_test: "Prueba de conexión IA",
   ai_settings_revoke: "Revocación de clave IA",
@@ -29,12 +34,56 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
 
 const AUDIT_RESOURCE_LABELS: Record<string, string> = {
   document: "Documento",
+  document_assignment: "Asignación documental",
   tenant_integration: "Integración IA",
   tenant: "Organización",
   tenant_area: "Área",
   tenant_group: "Grupo",
   user: "Usuario",
   auth: "Sesión",
+};
+
+const AUDIT_METADATA_ORDER = [
+  "document_id",
+  "version_number",
+  "lifecycle_status",
+  "conformity_mode",
+  "document_sha256",
+  "recorded_at_utc",
+  "previous_status",
+  "had_conformity",
+  "previous_signed_at",
+  "reason",
+  "updated",
+];
+
+const AUDIT_METADATA_LABELS: Record<string, string> = {
+  document_id: "ID de documento",
+  version_number: "Versión del documento",
+  lifecycle_status: "Vigencia",
+  conformity_mode: "Tipo de conformidad",
+  document_sha256: "Huella SHA-256",
+  recorded_at_utc: "Hora UTC registrada",
+  previous_status: "Estado anterior",
+  had_conformity: "Tenía conformidad previa",
+  previous_signed_at: "Conformidad anterior",
+  reason: "Motivo",
+  updated: "Reasignación",
+};
+
+const AUDIT_ENUM_VALUES: Record<string, string> = {
+  INTERNAL_AUDITABLE: "Conformidad interna auditable",
+  ACTIVE: "Vigente",
+  DRAFT: "Borrador",
+  SUPERSEDED: "Superado",
+  PENDING: "Pendiente",
+  VIEWED: "Visto",
+  ACCEPTED: "Aprobado",
+  APPROVED: "Aprobado",
+  SIGNED: "Conformidad registrada",
+  REJECTED: "Rechazado",
+  CANCELLED: "Cancelado",
+  EXPIRED: "Vencido",
 };
 
 export const AUDIT_FILTER_OPTIONS: AuditActionOption[] = [
@@ -44,6 +93,12 @@ export const AUDIT_FILTER_OPTIONS: AuditActionOption[] = [
   { value: "DOCUMENT_VERSION_CREATED", label: "Nueva versión creada" },
   { value: "DOCUMENT_MARKDOWN_EDITED", label: "Edición de Markdown" },
   { value: "DOCUMENT_REPROCESSED", label: "Reprocesamiento documental" },
+  {
+    value: "DOCUMENT_ASSIGNMENT_SIGNED",
+    label: "Conformidad interna registrada",
+  },
+  { value: "DOCUMENT_ASSIGNMENT_REJECTED", label: "Rechazo de asignación" },
+  { value: "DOCUMENT_REASSIGNED", label: "Reasignación de documento" },
   { value: "ai_settings_write", label: "Actualización de configuración IA" },
   {
     value: "document_parser_tier_updated",
@@ -66,6 +121,39 @@ export function formatAuditResourceLabel(resourceType: string): string {
   const key = (resourceType || "").trim().toLowerCase();
   if (!key) return "Sistema";
   return AUDIT_RESOURCE_LABELS[key] || resourceType;
+}
+
+export function formatAuditMetadataEntries(
+  metadata: Record<string, unknown> | null | undefined,
+): Array<{ key: string; label: string; value: string }> {
+  if (!metadata || typeof metadata !== "object") return [];
+  const entries = Object.entries(metadata).filter(
+    ([, val]) => val !== null && val !== undefined && val !== "",
+  );
+  entries.sort(([keyA], [keyB]) => {
+    const idxA = AUDIT_METADATA_ORDER.indexOf(keyA);
+    const idxB = AUDIT_METADATA_ORDER.indexOf(keyB);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return keyA.localeCompare(keyB);
+  });
+  return entries.map(([key, raw]) => {
+    const label = AUDIT_METADATA_LABELS[key] || key.replace(/_/g, " ");
+    let value: string;
+    if (typeof raw === "boolean") {
+      value = raw ? "Sí" : "No";
+    } else if (key === "version_number" && typeof raw === "number") {
+      value = `v${raw}`;
+    } else if (typeof raw === "string" && AUDIT_ENUM_VALUES[raw]) {
+      value = AUDIT_ENUM_VALUES[raw];
+    } else if (typeof raw === "object") {
+      value = JSON.stringify(raw);
+    } else {
+      value = String(raw);
+    }
+    return { key, label, value };
+  });
 }
 
 export function formatLocalAuditDate(isoDate: string): {
@@ -104,6 +192,18 @@ export function summarizeAuditMetadata(
   }
   if (metadata.previous_lifecycle_status && metadata.new_lifecycle_status) {
     return `${String(metadata.previous_lifecycle_status)} → ${String(metadata.new_lifecycle_status)}`;
+  }
+  if (metadata.conformity_mode) {
+    const versionPart = metadata.version_number
+      ? `v${String(metadata.version_number)} · `
+      : "";
+    return `${versionPart}Conformidad interna auditable`;
+  }
+  if (metadata.had_conformity === true) {
+    return "Reasignación (tenía conformidad previa)";
+  }
+  if (metadata.reason) {
+    return `Motivo: ${String(metadata.reason).slice(0, 64)}`;
   }
   if (metadata.provider) {
     return `Proveedor: ${String(metadata.provider)}`;

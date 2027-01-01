@@ -2,9 +2,71 @@ import type { DocumentItem } from "@/entities/document/model/types.ts";
 import type { listUsers } from "@/features/auth/api/user-management.api.ts";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
 import { formatDate } from "@/shared/utils/format.ts";
-import { X } from "@/shared/components/Icon";
+import { AlertTriangle, CheckCircle2, X } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import type { Assignment } from "../api/document-access.api.ts";
+
+export const MIN_REJECTION_REASON_LENGTH = 5;
+export const MAX_REJECTION_REASON_LENGTH = 500;
+
+export function validateRejectionReason(raw: string): {
+  valid: boolean;
+  trimmed: string;
+  error: string;
+} {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      trimmed,
+      error: "Debes indicar el motivo del rechazo antes de confirmar.",
+    };
+  }
+  if (trimmed.length < MIN_REJECTION_REASON_LENGTH) {
+    return {
+      valid: false,
+      trimmed,
+      error: `El motivo debe tener al menos ${MIN_REJECTION_REASON_LENGTH} caracteres.`,
+    };
+  }
+  if (trimmed.length > MAX_REJECTION_REASON_LENGTH) {
+    return {
+      valid: false,
+      trimmed,
+      error: `El motivo no puede superar los ${MAX_REJECTION_REASON_LENGTH} caracteres.`,
+    };
+  }
+  return { valid: true, trimmed, error: "" };
+}
+
+export function canRegisterConformity(
+  assignment: Pick<Assignment, "status" | "signedAt">,
+): boolean {
+  if (assignment.signedAt) return false;
+  return (
+    assignment.status === "PENDING" ||
+    assignment.status === "VIEWED" ||
+    assignment.status === "ACCEPTED" ||
+    assignment.status === "APPROVED"
+  );
+}
+
+export function findExistingConformityAssignment(
+  assignments: Assignment[] | undefined,
+  documentId?: string | null,
+  userId?: string | null,
+): Assignment | null {
+  if (!assignments?.length || !documentId || !userId) return null;
+  return (
+    assignments.find(
+      (item) =>
+        item.documentId === documentId &&
+        item.assignedToUserId === userId &&
+        (item.status === "SIGNED" || Boolean(item.signedAt)),
+    ) || null
+  );
+}
+
 interface AssignmentForm {
   userId: string;
   allowDownload: boolean;
@@ -35,7 +97,7 @@ export function AssignmentWorkflowList({
   const isAssigned = mode === "assigned";
   const STATUS_LABELS: Record<string, string> = {
     PENDING: "Pendiente",
-    SIGNED: "Firmado",
+    SIGNED: "Conformidad registrada",
     APPROVED: "Aprobado",
     ACCEPTED: "Aprobado",
     REJECTED: "Rechazado",
@@ -54,47 +116,70 @@ export function AssignmentWorkflowList({
         </span>
       </div>
       <div className="workflow-list">
-        {assignments.map((assignment) => (
-          <article className="workflow-card" key={assignment.assignmentId}>
-            <div>
-              <strong>Documento {assignment.documentId.slice(0, 8)}</strong>
-              <p
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  flexWrap: "wrap",
-                  margin: "4px 0",
-                }}
-              >
-                <span>Estado:</span>
-                <span
-                  className={`status-badge status-${assignment.status.toLowerCase()}`}
+        {assignments.map((assignment) => {
+          const canReviewDecision =
+            assignment.status === "PENDING" || assignment.status === "VIEWED";
+          const canConform = canRegisterConformity(assignment);
+          const hasConformity =
+            assignment.status === "SIGNED" || Boolean(assignment.signedAt);
+
+          return (
+            <article className="workflow-card" key={assignment.assignmentId}>
+              <div className="workflow-card-body">
+                <strong>Documento {assignment.documentId.slice(0, 8)}</strong>
+                <p
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    flexWrap: "wrap",
+                    margin: "4px 0",
+                  }}
                 >
-                  {STATUS_LABELS[assignment.status] || assignment.status}
+                  <span>Estado:</span>
+                  <span
+                    className={`status-badge status-${assignment.status.toLowerCase()}`}
+                  >
+                    {STATUS_LABELS[assignment.status] || assignment.status}
+                  </span>
+                  {assignment.dueAt
+                    ? ` · vence ${formatDate(assignment.dueAt)}`
+                    : ""}
+                </p>
+                <span>
+                  {isAssigned
+                    ? `Asignado por ${assignment.assignedByUserId}`
+                    : `Asignado a ${assignment.assignedToUserId}`}
                 </span>
-                {assignment.dueAt
-                  ? ` · vence ${formatDate(assignment.dueAt)}`
-                  : ""}
-              </p>
-              <span>
-                {isAssigned
-                  ? `Asignado por ${assignment.assignedByUserId}`
-                  : `Asignado a ${assignment.assignedToUserId}`}
-              </span>
-            </div>
-            <div className="workflow-actions">
-              {assignment.allowDownload && (
-                <button
-                  className="action-button-secondary"
-                  type="button"
-                  onClick={() => onDownload(assignment)}
-                >
-                  Descargar
-                </button>
-              )}
-              {isAssigned && assignment.status === "PENDING" && (
-                <>
+                {assignment.rejectionReason && (
+                  <p className="workflow-detail-note">
+                    <strong>Motivo del rechazo:</strong>{" "}
+                    {assignment.rejectionReason}
+                  </p>
+                )}
+                {hasConformity && (
+                  <p className="workflow-conformity-note">
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>
+                      Conformidad interna auditable
+                      {assignment.signedAt
+                        ? ` · ${formatDate(assignment.signedAt)}`
+                        : ""}
+                    </span>
+                  </p>
+                )}
+              </div>
+              <div className="workflow-actions">
+                {assignment.allowDownload && (
+                  <button
+                    className="action-button-secondary"
+                    type="button"
+                    onClick={() => onDownload(assignment)}
+                  >
+                    Descargar
+                  </button>
+                )}
+                {isAssigned && canReviewDecision && (
                   <button
                     className="action-button-secondary"
                     type="button"
@@ -102,13 +187,17 @@ export function AssignmentWorkflowList({
                   >
                     Rechazar
                   </button>
+                )}
+                {isAssigned && canConform && (
                   <button
                     className="action-button-secondary"
                     type="button"
                     onClick={() => onAction(assignment, "sign")}
                   >
-                    Firmar
+                    Registrar conformidad
                   </button>
+                )}
+                {isAssigned && canReviewDecision && (
                   <button
                     className="action-button-primary"
                     type="button"
@@ -116,20 +205,20 @@ export function AssignmentWorkflowList({
                   >
                     Aprobar
                   </button>
-                </>
-              )}
-              {!isAssigned && assignment.status === "PENDING" && (
-                <button
-                  className="action-button-secondary"
-                  type="button"
-                  onClick={() => onAction(assignment, "cancel")}
-                >
-                  Cancelar
-                </button>
-              )}
-            </div>
-          </article>
-        ))}
+                )}
+                {!isAssigned && assignment.status === "PENDING" && (
+                  <button
+                    className="action-button-secondary"
+                    type="button"
+                    onClick={() => onAction(assignment, "cancel")}
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            </article>
+          );
+        })}
         {!assignments.length && !pagination.loading && (
           <div className="empty-documents">
             {isAssigned
@@ -169,11 +258,197 @@ export function WorkflowPagination({ page }: { page: WorkflowPage }) {
   );
 }
 
+export function RejectAssignmentModal({
+  assignment,
+  isOpen,
+  reason,
+  error,
+  busy,
+  onChangeReason,
+  onClose,
+  onSubmit,
+}: {
+  assignment: Assignment | null;
+  isOpen: boolean;
+  reason: string;
+  error: string;
+  busy: boolean;
+  onChangeReason: (value: string) => void;
+  onClose: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  if (!isOpen || !assignment) return null;
+
+  const trimmedLength = reason.trim().length;
+
+  return (
+    <div
+      className="move-document-backdrop"
+      role="presentation"
+      onClick={onClose}
+    >
+      <ModalDialog
+        onClose={onClose}
+        className="move-document-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reject-assignment-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div>
+            <p>Rechazar asignación</p>
+            <h3 id="reject-assignment-title">
+              Documento {assignment.documentId.slice(0, 8)}
+            </h3>
+          </div>
+          <button
+            className="icon-action-button"
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            disabled={busy}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        </header>
+        <form className="assign-document-form" onSubmit={onSubmit} noValidate>
+          <label htmlFor="reject-reason-input" className="reject-reason-field">
+            <span>Motivo del rechazo (obligatorio)</span>
+            <textarea
+              id="reject-reason-input"
+              rows={4}
+              maxLength={MAX_REJECTION_REASON_LENGTH}
+              value={reason}
+              onChange={(event) => onChangeReason(event.target.value)}
+              placeholder="Indica qué observación o ajuste requiere el documento…"
+              aria-describedby="reject-reason-help"
+              aria-invalid={Boolean(error)}
+              disabled={busy}
+              required
+            />
+          </label>
+          <div id="reject-reason-help" className="reject-reason-meta">
+            <span>
+              Mínimo {MIN_REJECTION_REASON_LENGTH} caracteres. Quedará visible
+              en el historial y auditoría.
+            </span>
+            <span>
+              {trimmedLength}/{MAX_REJECTION_REASON_LENGTH}
+            </span>
+          </div>
+          {error && (
+            <p role="alert" className="reject-reason-error">
+              {error}
+            </p>
+          )}
+          <footer>
+            <button type="button" onClick={onClose} disabled={busy}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={busy}>
+              {busy ? "Registrando…" : "Confirmar rechazo"}
+            </button>
+          </footer>
+        </form>
+      </ModalDialog>
+    </div>
+  );
+}
+
+export function ConformityModal({
+  assignment,
+  isOpen,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  assignment: Assignment | null;
+  isOpen: boolean;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  if (!isOpen || !assignment) return null;
+
+  return (
+    <div
+      className="move-document-backdrop"
+      role="presentation"
+      onClick={onClose}
+    >
+      <ModalDialog
+        onClose={onClose}
+        className="move-document-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="conformity-modal-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div>
+            <p>Conformidad interna auditable</p>
+            <h3 id="conformity-modal-title">
+              Documento {assignment.documentId.slice(0, 8)}
+            </h3>
+          </div>
+          <button
+            className="icon-action-button"
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            disabled={busy}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="assign-document-form">
+          <div className="conformity-notice-box">
+            <p>
+              Al confirmar, KronDocs registrará tu{" "}
+              <strong>conformidad interna auditable</strong> con:
+            </p>
+            <ul>
+              <li>Tu usuario autenticado y hora exacta del servidor (UTC).</li>
+              <li>
+                La versión vigente y huella SHA-256 del documento (si está
+                disponible).
+              </li>
+              <li>
+                Registro persistente en el historial de la asignación y en
+                auditoría.
+              </li>
+            </ul>
+            <p className="conformity-notice-footnote">
+              Este registro acredita conformidad interna dentro de la
+              organización y no sustituye un certificado criptográfico externo.
+            </p>
+          </div>
+          <footer>
+            <button type="button" onClick={onClose} disabled={busy}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="action-button-primary"
+              onClick={onConfirm}
+              disabled={busy}
+            >
+              {busy ? "Registrando…" : "Confirmar conformidad"}
+            </button>
+          </footer>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}
+
 export function AssignDocumentModal({
   document,
   form,
   isOpen,
   users,
+  existingAssignments,
   onChange,
   onClose,
   onSubmit,
@@ -182,11 +457,18 @@ export function AssignDocumentModal({
   form: AssignmentForm;
   isOpen: boolean;
   users: Awaited<ReturnType<typeof listUsers>>;
+  existingAssignments?: Assignment[];
   onChange: (form: AssignmentForm) => void;
   onClose: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   if (!isOpen) return null;
+
+  const existingConformity = findExistingConformityAssignment(
+    existingAssignments,
+    document?.documentId,
+    form.userId,
+  );
 
   return (
     <div
@@ -215,7 +497,7 @@ export function AssignDocumentModal({
             onClick={onClose}
             aria-label="Cerrar"
           >
-            <X size={17} />
+            <X size={17} aria-hidden="true" />
           </button>
         </header>
         <form className="assign-document-form" onSubmit={onSubmit}>
@@ -236,6 +518,25 @@ export function AssignDocumentModal({
               ))}
             </select>
           </label>
+          {existingConformity && (
+            <div role="alert" className="assignment-reassign-warning">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <div>
+                <strong>
+                  Este usuario ya registró conformidad para este documento
+                  {existingConformity.signedAt
+                    ? ` (${formatDate(existingConformity.signedAt)})`
+                    : ""}
+                  .
+                </strong>
+                <p>
+                  Si continúas con la reasignación, el estado volverá a
+                  Pendiente y quedará constancia de la conformidad previa en el
+                  historial de auditoría.
+                </p>
+              </div>
+            </div>
+          )}
           <label>
             Vencimiento
             <input
@@ -260,7 +561,9 @@ export function AssignDocumentModal({
             <button type="button" onClick={onClose}>
               Cancelar
             </button>
-            <button type="submit">Asignar</button>
+            <button type="submit">
+              {existingConformity ? "Reasignar igualmente" : "Asignar"}
+            </button>
           </footer>
         </form>
       </ModalDialog>
