@@ -281,6 +281,9 @@ class DocumentAccessRepositoryPg:
                 DocumentAssignmentModel.assigned_to_user_id == assigned_to_user_id,
             ).with_for_update().populate_existing().first()
             reassigned = assignment is not None
+            previous_status: str | None = None
+            had_conformity = False
+            previous_signed_at: str | None = None
             if reassigned:
                 if assignment.tenant_id != tenant_id:
                     return None
@@ -295,6 +298,9 @@ class DocumentAccessRepositoryPg:
                     and assignment.metadata_ == effective_metadata
                 ):
                     return assignment
+                previous_status = assignment.status
+                had_conformity = assignment.status == "SIGNED" or assignment.signed_at is not None
+                previous_signed_at = assignment.signed_at.isoformat() if assignment.signed_at is not None else None
                 assignment.status = "PENDING"
                 assignment.rejection_reason = None
                 assignment.signature_value = None
@@ -311,14 +317,39 @@ class DocumentAccessRepositoryPg:
             assignment.allow_download = allow_download
             assignment.due_at = due_at
             self._session.flush()
-            self._record_assignment_event(assignment, "ASSIGNED", metadata={"updated": reassigned})
+            assignment_meta: dict[str, object] = {
+                "updated": reassigned,
+                "document_id": str(document.document_id),
+                "version_number": int(getattr(document, "version_number", 1) or 1),
+                "lifecycle_status": getattr(document, "lifecycle_status", "ACTIVE") or "ACTIVE",
+            }
+            if reassigned:
+                assignment_meta["previous_status"] = previous_status
+                assignment_meta["had_conformity"] = had_conformity
+                if previous_signed_at:
+                    assignment_meta["previous_signed_at"] = previous_signed_at
+            self._record_assignment_event(assignment, "ASSIGNED", metadata=assignment_meta)
             self._notify_assignment(assignment, title="Documento asignado", body="Tienes un documento pendiente de revision.")
             self._audit(
                 "DOCUMENT_REASSIGNED" if reassigned else "DOCUMENT_ASSIGNED",
                 "document_assignment", assignment.assignment_id,
                 target_user_id=assigned_to_user_id, tenant_id=tenant_id,
+                metadata=assignment_meta,
             )
             return assignment
+
+    @staticmethod
+    def _document_sha256(document: DocumentModel) -> str | None:
+        metadata = document.metadata_ if isinstance(document.metadata_, dict) else {}
+        direct = metadata.get("content_sha256")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip()
+        source = metadata.get("source")
+        if isinstance(source, dict):
+            nested = source.get("sha256")
+            if isinstance(nested, str) and nested.strip():
+                return nested.strip()
+        return None
 
     def update_assignment_status(
         self,
@@ -330,7 +361,7 @@ class DocumentAccessRepositoryPg:
         transitions = {
             "ACCEPTED": {"PENDING", "VIEWED"},
             "REJECTED": {"PENDING", "VIEWED"},
-            "SIGNED": {"PENDING", "VIEWED", "ACCEPTED"},
+            "SIGNED": {"PENDING", "VIEWED", "ACCEPTED", "APPROVED"},
         }
         with self._assignment_transaction():
             locked = self._lock_assignment(assignment_id)
@@ -343,29 +374,50 @@ class DocumentAccessRepositoryPg:
                 return None
             if status not in transitions:
                 raise ValidationError("Unsupported assignment action.")
-            if status == "REJECTED" and (not reason or not reason.strip()):
-                raise ValidationError("A rejection reason is required.")
-            if status == "SIGNED" and (not signature_value or not signature_value.strip()):
-                raise ValidationError("A signature value is required.")
+            normalized_reason = reason.strip() if isinstance(reason, str) else None
+            normalized_signature = signature_value.strip() if isinstance(signature_value, str) else None
+            if status == "REJECTED":
+                if not normalized_reason:
+                    raise ValidationError("A rejection reason is required.")
+                if len(normalized_reason) > 500:
+                    raise ValidationError("Rejection reason must be 500 characters or fewer.")
+            if status == "SIGNED":
+                if not normalized_signature:
+                    raise ValidationError("A signature value is required.")
+                if len(normalized_signature) > 255:
+                    raise ValidationError("Signature value must be 255 characters or fewer.")
             if assignment.status == status:
-                if status == "SIGNED" and assignment.signature_value != signature_value:
+                if status == "SIGNED" and assignment.signature_value != normalized_signature:
                     raise ConflictError("Assignment already has a different signature.")
-                if status == "REJECTED" and assignment.rejection_reason != reason:
+                if status == "REJECTED" and assignment.rejection_reason != normalized_reason:
                     raise ConflictError("Assignment already has a different rejection reason.")
                 return assignment
             if assignment.status not in transitions[status]:
                 raise ConflictError("Assignment transition is not allowed from its current state.")
             assignment.status = status
+            event_metadata: dict[str, object] = {
+                "document_id": str(document.document_id),
+                "version_number": int(getattr(document, "version_number", 1) or 1),
+                "lifecycle_status": getattr(document, "lifecycle_status", "ACTIVE") or "ACTIVE",
+            }
             if status == "REJECTED":
-                assignment.rejection_reason = reason
+                assignment.rejection_reason = normalized_reason
+                event_metadata["reason"] = normalized_reason
             if status == "SIGNED":
-                assignment.signature_value = signature_value
-                assignment.signed_at = datetime.now(UTC)
-            self._record_assignment_event(assignment, status, reason=reason)
+                recorded_at = datetime.now(UTC)
+                assignment.signature_value = normalized_signature
+                assignment.signed_at = recorded_at
+                event_metadata["conformity_mode"] = "INTERNAL_AUDITABLE"
+                event_metadata["recorded_at_utc"] = recorded_at.isoformat()
+                sha256 = self._document_sha256(document)
+                if sha256:
+                    event_metadata["document_sha256"] = sha256
+            self._record_assignment_event(assignment, status, reason=normalized_reason, metadata=event_metadata)
             self._notify_assignment_actor(assignment, status)
             self._audit(
                 f"DOCUMENT_ASSIGNMENT_{status}", "document_assignment", assignment.assignment_id,
                 target_user_id=assignment.assigned_by_user_id, tenant_id=assignment.tenant_id,
+                metadata=event_metadata,
             )
             return assignment
 

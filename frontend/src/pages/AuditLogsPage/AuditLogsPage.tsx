@@ -7,6 +7,7 @@ import {
 import {
   AUDIT_FILTER_OPTIONS,
   formatAuditActionLabel,
+  formatAuditMetadataEntries,
   formatAuditResourceLabel,
   formatLocalAuditDate,
   summarizeAuditMetadata,
@@ -127,11 +128,9 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
   const selectedDate = selectedRow
     ? formatLocalAuditDate(selectedRow.created_at)
     : null;
-  const selectedMetadataEntries = selectedRow?.metadata
-    ? Object.entries(selectedRow.metadata).filter(
-        ([, val]) => val !== null && val !== undefined && val !== "",
-      )
-    : [];
+  const selectedMetadataEntries = formatAuditMetadataEntries(
+    selectedRow?.metadata,
+  );
 
   return (
     <SettingsCenterLayout
@@ -402,13 +401,21 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
                 </p>
               ) : (
                 <div className="settings-kv-list">
-                  {selectedMetadataEntries.map(([key, value]) => (
-                    <div key={key} className="settings-kv-item">
-                      <span>{key.replace(/_/g, " ")}</span>
-                      <strong>
-                        {typeof value === "object"
-                          ? JSON.stringify(value)
-                          : String(value)}
+                  {selectedMetadataEntries.map((entry) => (
+                    <div key={entry.key} className="settings-kv-item">
+                      <span>{entry.label}</span>
+                      <strong
+                        style={
+                          entry.key === "document_sha256"
+                            ? {
+                                fontFamily: "var(--font-mono)",
+                                wordBreak: "break-all",
+                                fontSize: "0.78rem",
+                              }
+                            : undefined
+                        }
+                      >
+                        {entry.value}
                       </strong>
                     </div>
                   ))}

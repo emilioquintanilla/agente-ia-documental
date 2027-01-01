@@ -473,9 +473,38 @@
   margin: 8px 0;
 }
 
+.workflow-card-body {
+  min-width: 0;
+}
+
 .workflow-card span {
   color: var(--foreground-subtle);
   font-size: 12px;
+}
+
+.workflow-detail-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.workflow-conformity-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--status-ok-bg);
+  color: var(--status-ok-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.workflow-conformity-note span {
+  color: inherit;
+  font-size: inherit;
 }
 
 .workflow-actions,

@@ -283,3 +283,76 @@ def test_concurrent_mutations_serialize_without_partial_effects(workflow, race):
             assert session.get(DocumentAssignmentModel, assignment_id).status == "CANCELLED"
         expected = 2 if "conflict" in results else 3
         assert counts(workflow) == (1, expected, expected, expected)
+
+
+def test_conformity_records_document_version_lifecycle_sha256_and_supports_approved_state(workflow):
+    sha = "a" * 64
+    change(
+        workflow,
+        "UPDATE documents SET version_number = 3, lifecycle_status = 'ACTIVE', metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{content_sha256}', to_jsonb(CAST(:sha AS text))) WHERE document_id = :id",
+        sha=sha,
+        id=workflow.documents["owned"],
+    )
+    assignment_id = workflow.assign().json()["assignment_id"]
+    change(workflow, "UPDATE document_assignments SET status = 'APPROVED' WHERE assignment_id = :id", id=assignment_id)
+
+    signed = workflow.post(
+        f"assignments/{assignment_id}/sign",
+        "recipient",
+        {"signature_value": "  Conformidad interna  "},
+    )
+    assert signed.status_code == 200
+    assert signed.json()["status"] == "SIGNED"
+    assert signed.json()["signature_value"] == "Conformidad interna"
+
+    with Session(workflow.engine) as session:
+        event = session.scalars(
+            select(DocumentAssignmentEventModel).where(
+                DocumentAssignmentEventModel.assignment_id == assignment_id,
+                DocumentAssignmentEventModel.action == "SIGNED",
+            )
+        ).one()
+        audit = session.scalars(
+            select(AuditLogModel).where(
+                AuditLogModel.resource_id == assignment_id,
+                AuditLogModel.action == "DOCUMENT_ASSIGNMENT_SIGNED",
+            )
+        ).one()
+        for meta in (event.metadata_, audit.metadata_):
+            assert meta["version_number"] == 3
+            assert meta["lifecycle_status"] == "ACTIVE"
+            assert meta["conformity_mode"] == "INTERNAL_AUDITABLE"
+            assert meta["document_sha256"] == sha
+            assert meta["recorded_at_utc"]
+
+    reassigned = workflow.assign()
+    assert reassigned.status_code == 200
+    with Session(workflow.engine) as session:
+        reassign_audit = session.scalars(
+            select(AuditLogModel).where(
+                AuditLogModel.resource_id == assignment_id,
+                AuditLogModel.action == "DOCUMENT_REASSIGNED",
+            )
+        ).one()
+        assert reassign_audit.metadata_["previous_status"] == "SIGNED"
+        assert reassign_audit.metadata_["had_conformity"] is True
+        assert reassign_audit.metadata_["previous_signed_at"]
+
+
+def test_reject_trims_reason_and_enforces_max_length(workflow):
+    assignment_id = workflow.assign().json()["assignment_id"]
+    too_long = workflow.post(
+        f"assignments/{assignment_id}/reject",
+        "recipient",
+        {"reason": "x" * 501},
+    )
+    assert too_long.status_code == 400
+
+    rejected = workflow.post(
+        f"assignments/{assignment_id}/reject",
+        "recipient",
+        {"reason": "  Falta anexo actualizado  "},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["rejection_reason"] == "Falta anexo actualizado"
+

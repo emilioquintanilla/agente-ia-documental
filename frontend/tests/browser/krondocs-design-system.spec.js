@@ -215,3 +215,124 @@ test("Document assignments view passes WCAG 2.2 AA in dark mode", async ({
   expect(axe.violations).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("Studio hides static code demos and Assignments enforces reject reason and auditable conformity with WCAG 2.2 AA", async ({
+  page,
+}) => {
+  const errors = await setupKronDocsMocks(page, { theme: "light" });
+  let lastRejectBody = null;
+  let lastSignBody = null;
+
+  await page.route("**/test-api/api/v1/documents/assigned-to-me*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            assignment_id: "asg-1",
+            document_id: "doc-11112222",
+            tenant_id: "tenant-1",
+            assigned_to_user_id: "123",
+            assigned_by_user_id: "99",
+            status: "PENDING",
+            allow_download: false,
+            metadata: {},
+          },
+          {
+            assignment_id: "asg-2",
+            document_id: "doc-33334444",
+            tenant_id: "tenant-1",
+            assigned_to_user_id: "123",
+            assigned_by_user_id: "99",
+            status: "APPROVED",
+            allow_download: false,
+            metadata: {},
+          },
+        ],
+        limit: 50,
+        offset: 0,
+        has_more: false,
+      },
+    }),
+  );
+  await page.route("**/test-api/api/v1/documents/assignments/asg-1/reject", async (route) => {
+    lastRejectBody = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        assignment_id: "asg-1",
+        document_id: "doc-11112222",
+        tenant_id: "tenant-1",
+        assigned_to_user_id: "123",
+        assigned_by_user_id: "99",
+        status: "REJECTED",
+        rejection_reason: lastRejectBody?.reason || "",
+        allow_download: false,
+        metadata: {},
+      },
+    });
+  });
+  await page.route("**/test-api/api/v1/documents/assignments/asg-2/sign", async (route) => {
+    lastSignBody = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        assignment_id: "asg-2",
+        document_id: "doc-33334444",
+        tenant_id: "tenant-1",
+        assigned_to_user_id: "123",
+        assigned_by_user_id: "99",
+        status: "SIGNED",
+        signature_value: lastSignBody?.signature_value || "",
+        signed_at: "2027-01-01T12:00:00Z",
+        allow_download: false,
+        metadata: {},
+      },
+    });
+  });
+  await page.route("**/test-api/api/v1/studio/**", (route) =>
+    route.fulfill({ json: { items: [], total: 0 } }),
+  );
+
+  // 1. Studio deliverables tab must not show static technical code demos
+  await page.goto("/studio");
+  await expect(page.getByRole("heading", { name: "Knowledge Studio" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("vector_repository_pgvector.py");
+
+  // 2. Assignments: reject modal enforces required reason (>= 5 chars)
+  await page.goto("/documents/assignments");
+  await page.getByRole("button", { name: "Rechazar" }).first().click();
+  const rejectDialog = page.getByRole("dialog", { name: /Documento doc-1111/i });
+  await expect(rejectDialog).toBeVisible();
+  await rejectDialog.getByRole("button", { name: "Confirmar rechazo" }).click();
+  await expect(rejectDialog.getByRole("alert")).toContainText("Debes indicar el motivo");
+
+  await rejectDialog.locator("textarea").fill("  Falta actualizar anexo 2  ");
+  const rejectAxe = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(rejectAxe.violations).toEqual([]);
+  await rejectDialog.getByRole("button", { name: "Confirmar rechazo" }).click();
+  expect(lastRejectBody).toEqual({ reason: "Falta actualizar anexo 2" });
+
+  // 3. Conformity modal available on APPROVED assignment and passes WCAG 2.2 AA + 320px mobile
+  const conformityButtons = page.getByRole("button", { name: "Registrar conformidad" });
+  await expect(conformityButtons).toHaveCount(2);
+  await conformityButtons.nth(1).click();
+  const conformityDialog = page.getByRole("dialog", { name: /Documento doc-3333/i });
+  await expect(conformityDialog).toContainText("conformidad interna auditable");
+
+  const conformityAxe = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(conformityAxe.violations).toEqual([]);
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  const overflow320 = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(overflow320).toBe(false);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await conformityDialog.getByRole("button", { name: "Confirmar conformidad" }).click();
+  expect(lastSignBody?.signature_value).toBeTruthy();
+  expect(errors).toEqual([]);
+});
+

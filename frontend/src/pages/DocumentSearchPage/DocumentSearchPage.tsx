@@ -11,7 +11,10 @@ import type {
 import {
   AssignDocumentModal,
   AssignmentWorkflowList,
+  ConformityModal,
+  RejectAssignmentModal,
   WorkflowPagination,
+  validateRejectionReason,
 } from "@/features/document-access/ui/AssignmentWorkflow.tsx";
 import { CreateFolderDialog } from "@/features/document-library/ui/CreateFolderDialog.tsx";
 import {
@@ -185,6 +188,29 @@ export function DocumentSearchPage({
     allowDownload: true,
     dueAt: "",
   });
+  const [rejectModal, setRejectModal] = useState<{
+    open: boolean;
+    assignment: Assignment | null;
+    reason: string;
+    error: string;
+    busy: boolean;
+  }>({
+    open: false,
+    assignment: null,
+    reason: "",
+    error: "",
+    busy: false,
+  });
+  const [conformityModal, setConformityModal] = useState<{
+    open: boolean;
+    assignment: Assignment | null;
+    busy: boolean;
+  }>({
+    open: false,
+    assignment: null,
+    busy: false,
+  });
+  const managedPrefetchedRef = useRef(false);
   const [tenantUsers, setTenantUsers] = useState<
     Awaited<ReturnType<typeof listUsers>>
   >([]);
@@ -464,6 +490,15 @@ export function DocumentSearchPage({
   function openAssignmentModal(document: DocumentItem) {
     setAssignmentModal({ open: true, document });
     setAssignmentForm({ userId: "", allowDownload: true, dueAt: "" });
+    if (
+      !managedPrefetchedRef.current &&
+      managedDocuments.length === 0 &&
+      !managed.loading &&
+      !managed.error
+    ) {
+      managedPrefetchedRef.current = true;
+      void managed.reload();
+    }
   }
 
   function closeMoveModal() {
@@ -520,21 +555,23 @@ export function DocumentSearchPage({
 
   async function updateAssignment(assignment: Assignment, action: string) {
     setActionError("");
+    if (action === "reject") {
+      setRejectModal({
+        open: true,
+        assignment,
+        reason: "",
+        error: "",
+        busy: false,
+      });
+      return;
+    }
+    if (action === "sign") {
+      setConformityModal({ open: true, assignment, busy: false });
+      return;
+    }
     try {
       if (action === "accept")
         await acceptAssignment(documentAccessClient, assignment.assignmentId);
-      if (action === "reject")
-        await rejectAssignment(
-          documentAccessClient,
-          assignment.assignmentId,
-          "Rechazado desde KronDocs",
-        );
-      if (action === "sign")
-        await signAssignment(
-          documentAccessClient,
-          assignment.assignmentId,
-          currentUser?.displayName || currentUser?.username || "Firma digital",
-        );
       if (action === "cancel")
         await cancelAssignment(documentAccessClient, assignment.assignmentId);
       await Promise.all([
@@ -545,6 +582,83 @@ export function DocumentSearchPage({
     } catch (caughtError) {
       const requestError = toError(caughtError);
       setActionError(requestError.message);
+      if (requestError.status === 409) {
+        await Promise.all([
+          assigned.reload(),
+          managed.reload(),
+          notificationList.reload(),
+        ]);
+      }
+    }
+  }
+
+  async function submitRejectAssignment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!rejectModal.assignment) return;
+    const validation = validateRejectionReason(rejectModal.reason);
+    if (!validation.valid) {
+      setRejectModal((prev) => ({ ...prev, error: validation.error }));
+      return;
+    }
+    setActionError("");
+    setRejectModal((prev) => ({ ...prev, error: "", busy: true }));
+    try {
+      await rejectAssignment(
+        documentAccessClient,
+        rejectModal.assignment.assignmentId,
+        validation.trimmed,
+      );
+      setRejectModal({
+        open: false,
+        assignment: null,
+        reason: "",
+        error: "",
+        busy: false,
+      });
+      await Promise.all([
+        assigned.reload(),
+        managed.reload(),
+        notificationList.reload(),
+      ]);
+    } catch (caughtError) {
+      const requestError = toError(caughtError);
+      setRejectModal((prev) => ({
+        ...prev,
+        busy: false,
+        error: requestError.message,
+      }));
+      if (requestError.status === 409) {
+        await Promise.all([
+          assigned.reload(),
+          managed.reload(),
+          notificationList.reload(),
+        ]);
+      }
+    }
+  }
+
+  async function confirmConformityAssignment() {
+    if (!conformityModal.assignment) return;
+    setActionError("");
+    setConformityModal((prev) => ({ ...prev, busy: true }));
+    try {
+      await signAssignment(
+        documentAccessClient,
+        conformityModal.assignment.assignmentId,
+        currentUser?.displayName ||
+          currentUser?.username ||
+          "Conformidad interna",
+      );
+      setConformityModal({ open: false, assignment: null, busy: false });
+      await Promise.all([
+        assigned.reload(),
+        managed.reload(),
+        notificationList.reload(),
+      ]);
+    } catch (caughtError) {
+      const requestError = toError(caughtError);
+      setActionError(requestError.message);
+      setConformityModal((prev) => ({ ...prev, busy: false }));
       if (requestError.status === 409) {
         await Promise.all([
           assigned.reload(),
@@ -1375,9 +1489,39 @@ export function DocumentSearchPage({
           form={assignmentForm}
           isOpen={assignmentModal.open}
           users={tenantUsers}
+          existingAssignments={managedDocuments}
           onChange={setAssignmentForm}
           onClose={() => setAssignmentModal({ open: false, document: null })}
           onSubmit={submitAssignment}
+        />
+        <RejectAssignmentModal
+          assignment={rejectModal.assignment}
+          isOpen={rejectModal.open}
+          reason={rejectModal.reason}
+          error={rejectModal.error}
+          busy={rejectModal.busy}
+          onChangeReason={(value) =>
+            setRejectModal((prev) => ({ ...prev, reason: value, error: "" }))
+          }
+          onClose={() =>
+            setRejectModal({
+              open: false,
+              assignment: null,
+              reason: "",
+              error: "",
+              busy: false,
+            })
+          }
+          onSubmit={submitRejectAssignment}
+        />
+        <ConformityModal
+          assignment={conformityModal.assignment}
+          isOpen={conformityModal.open}
+          busy={conformityModal.busy}
+          onClose={() =>
+            setConformityModal({ open: false, assignment: null, busy: false })
+          }
+          onConfirm={() => void confirmConformityAssignment()}
         />
         <GoogleDriveImportModal
           history={
