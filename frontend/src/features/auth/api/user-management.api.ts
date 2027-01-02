@@ -24,6 +24,8 @@ interface UserDto {
   is_staff?: boolean;
   is_superuser?: boolean;
   is_active?: boolean;
+  date_joined?: string | null;
+  last_login?: string | null;
   group_names?: string[];
   permission_ids?: number[];
   permission_names?: string[];
@@ -51,6 +53,8 @@ function normalizeUser(user: UserDto = {}) {
     isStaff: Boolean(user.is_staff),
     isSuperuser: Boolean(user.is_superuser),
     isActive: user.is_active !== false,
+    dateJoined: user.date_joined || null,
+    lastLogin: user.last_login || null,
     groups: user.group_names || [],
     permissions: user.permission_ids || [],
     permissionNames: user.permission_names || [],

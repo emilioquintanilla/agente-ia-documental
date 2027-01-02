@@ -1,3 +1,4 @@
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
@@ -91,6 +92,9 @@ class AuditLogListView(APIView):
         resource_filter = (request.query_params.get("resource_type") or "").strip()
         if resource_filter:
             qs = qs.filter(resource_type=resource_filter)
+        user_filter = (request.query_params.get("user_id") or "").strip()
+        if user_filter:
+            qs = qs.filter(Q(actor_user_id=user_filter) | Q(target_user_id=user_filter))
 
         try:
             limit = max(1, min(100, int(request.query_params.get("limit", 25))))
