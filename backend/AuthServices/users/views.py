@@ -5,6 +5,8 @@ from django.contrib.auth import authenticate
 from django.db import transaction
 from django.db.models import F, Q
 from django.middleware.csrf import get_token
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
 
 from rest_framework import viewsets, status, serializers
 from rest_framework.decorators import action
@@ -14,6 +16,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import BasePermission, IsAuthenticated, AllowAny, IsAdminUser, SAFE_METHODS
 
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
@@ -312,7 +316,9 @@ class TenantUserGroupViewSet(AuditedModelViewSet):
 
 # --- SECCIÓN: AUTENTICACIÓN ---
 
+@method_decorator(never_cache, name="dispatch")
 class LoginView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     @extend_schema(
@@ -351,7 +357,7 @@ class LoginView(APIView):
             audit_auth_event("login_failed", channel="api")
             return Response({'error': 'Credenciales inválidas'}, status=status.HTTP_400_BAD_REQUEST)
         user = authenticate(username=username, password=password)
-        
+
         if user:
             refresh = MyTokenObtainPairSerializer.get_token(user)
             response = Response({
@@ -359,7 +365,7 @@ class LoginView(APIView):
                 'refresh': str(refresh),
                 'user': serialize_user_profile(user),
             }, status=status.HTTP_200_OK)
-            
+
             csrf_token = get_token(request)
             response.set_cookie('csrftoken', csrf_token)
             audit_auth_event("login_succeeded", channel="api", actor_id=user.pk)
@@ -379,26 +385,35 @@ class LogoutView(APIView):
             name='LogoutRequest',
             fields={'refresh': serializers.CharField()}
         ),
-        responses={205: OpenApiResponse(description="Sesión cerrada correctamente")},
+        responses={
+            205: OpenApiResponse(description="Sesión cerrada correctamente"),
+            400: OpenApiResponse(description="Refresh no válido"),
+            401: OpenApiResponse(description="Sesión no válida"),
+        },
         tags=['Autenticación']
     )
     def post(self, request):
+        refresh_token = request.data.get("refresh") if isinstance(request.data, Mapping) else None
+        if not isinstance(refresh_token, str) or not refresh_token:
+            return Response({'error': 'Token inválido'}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            refresh_token = request.data.get("refresh")
             token = RefreshToken(refresh_token)
+            if str(token.get(api_settings.USER_ID_CLAIM)) != str(request.user.pk):
+                return Response({'error': 'Token inválido'}, status=status.HTTP_400_BAD_REQUEST)
             token.blacklist()
             return Response({'mensaje': 'Logout exitoso'}, status=status.HTTP_205_RESET_CONTENT)
-        except Exception:
+        except TokenError:
             return Response({'error': 'Token inválido'}, status=status.HTTP_400_BAD_REQUEST)
 
 
+@method_decorator(never_cache, name="dispatch")
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
         summary="Perfil del usuario autenticado",
         description="Entrega identidad, grupos, roles y permisos del usuario actual.",
-        responses={200: UserProfileSerializer},
+        responses={200: UserProfileSerializer, 401: OpenApiResponse(description="Sesión no válida")},
         tags=['Autenticación']
     )
     def get(self, request):
@@ -408,9 +423,14 @@ class MeView(APIView):
 @extend_schema(
     summary="Refrescar Token de Acceso",
     description="Toma un Refresh Token válido y entrega un nuevo Access Token.",
-    responses={200: inline_serializer(name="AccessRefreshResponse", fields={"access": serializers.CharField()})},
+    responses={
+        200: inline_serializer(name="AccessRefreshResponse", fields={"access": serializers.CharField()}),
+        400: OpenApiResponse(description="Falta refresh"),
+        401: OpenApiResponse(description="Sesión no válida"),
+    },
     tags=['Autenticación']
 )
+@method_decorator(never_cache, name="dispatch")
 class DecoratedTokenRefreshView(TokenRefreshView):
     serializer_class = CurrentClaimsRefreshSerializer
 

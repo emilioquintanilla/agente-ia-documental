@@ -193,6 +193,30 @@ docker stats --no-stream rag-document-chat-service rag-document-embedding-servic
 
 `rag-document-chat-service` debe permanecer alrededor de ~80–150 MB de RAM (sin importar `sentence_transformers` ni cargar `/opt/e5-model`), mientras `rag-document-embedding-service` atiende `/api/v1/internal/embed-query` únicamente por la red interna de Docker.
 
+### Recuperación de contraseña por correo (SMTP opcional en `auth-service`)
+
+Por defecto (`EMAIL_HOST` vacío), la recuperación por correo permanece deshabilitada de forma segura (`503 SMTP_NOT_CONFIGURED`) y la pantalla de acceso indica contactar a un administrador del espacio. Para habilitar el envío de enlaces de recuperación (válidos por 30 minutos y con token únicamente en el fragmento `#` de la URL):
+
+1. Añade las variables SMTP y el origen público en el `.env` del servidor (sin guardar credenciales en Git):
+
+```dotenv
+EMAIL_HOST=smtp.ejemplo.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=true
+EMAIL_HOST_USER=notificaciones@ejemplo.com
+EMAIL_HOST_PASSWORD=<clave-smtp>
+DEFAULT_FROM_EMAIL=KronDocs <notificaciones@ejemplo.com>
+PASSWORD_RESET_ORIGIN=https://tu-dominio.ejemplo.com
+```
+
+2. Verifica que `PASSWORD_RESET_ORIGIN` use `https://` en producción y figure exactamente en `DJANGO_CORS_ALLOWED_ORIGINS` de `auth-service`. Si no coincide, `auth-service` rechaza el envío de enlaces (`503`) para evitar enlaces manipulados.
+
+3. Recrea únicamente `auth-service` (sin tocar PostgreSQL ni volúmenes):
+
+```bash
+docker compose --env-file .env -f compose.yaml up -d --no-deps auth-service
+```
+
 ## Resiliencia, solución de problemas y desinstalación segura
 
 - **Caída temporal de PostgreSQL:** los servicios FastAPI exponen `/api/v1/health/db` y reconectan mediante `pool_pre_ping`; si un contenedor queda `unhealthy`, revisa `docker compose logs postgres` y reinicia con `docker compose up -d`.

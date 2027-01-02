@@ -614,6 +614,18 @@
   border-radius: var(--radius-sm);
 }
 
+.login-notice {
+  margin: 0;
+  border: 1px solid
+    color-mix(in srgb, var(--status-ok-solid) 45%, var(--border));
+  background: var(--status-ok-bg);
+  color: var(--status-ok-fg);
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
 @media (max-width: 760px) {
   .login-window {
     width: min(460px, 100%);

@@ -160,6 +160,10 @@ class UserProfileSerializer(serializers.Serializer):
 
 
 class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["password"].trim_whitespace = False
+
     @classmethod
     def get_token(cls, user):
         return cls.add_current_claims(super().get_token(user), user)

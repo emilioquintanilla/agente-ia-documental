@@ -50,7 +50,7 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'drf_spectacular',
-    'users',  
+    'users',
 ]
 
 # --- Generacion automatica de claves RSA para JWT ---
@@ -80,6 +80,17 @@ LOGGING = {
 
 CORS_ALLOWED_ORIGINS = AUTH_CONFIG["origins"]
 CORS_ALLOW_CREDENTIALS = False
+
+# The reset link is built strictly from a configured frontend origin, never the incoming Host.
+PASSWORD_RESET_TIMEOUT = 1800
+PASSWORD_RESET_ORIGIN = os.getenv("PASSWORD_RESET_ORIGIN", "http://localhost:3000").rstrip("/")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
+EMAIL_PORT = int(os.getenv("EMAIL_PORT") or "587")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() == "true"
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_TIMEOUT = 8
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL") or "no-reply@localhost"
 
 # Añade esta configuración al final del archivo
 REST_FRAMEWORK = {

@@ -156,6 +156,24 @@ export function passwordResetRequest(email: string) {
   );
 }
 
+export const requestPasswordReset = passwordResetRequest;
+
+export function confirmPasswordReset(
+  uid: string,
+  token: string,
+  password: string,
+) {
+  return httpRequest<{ status?: string; code?: string; detail: string }>(
+    env.authBaseUrl,
+    "/api/users/password-reset/confirm/",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uid, token, new_password: password }),
+    },
+  );
+}
+
 export function googleOidcLoginRequest(
   idToken: string,
   options: { nonce?: string; redirectUri?: string } = {},

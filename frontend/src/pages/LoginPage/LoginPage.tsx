@@ -1,22 +1,40 @@
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import {
-  passwordResetRequest,
   setupStatusRequest,
   type SetupStatusPayload,
 } from "@/features/auth/api/auth.api.ts";
 import { LoginForm } from "@/features/auth/ui/LoginForm.tsx";
+import {
+  PasswordRecovery,
+  type RecoveryLink,
+} from "@/features/auth/ui/PasswordRecovery.tsx";
 import { Brand } from "@/shared/components/Brand/Brand.tsx";
 import { Button } from "@/shared/components/Button/Button.tsx";
-import { toError } from "@/shared/lib/errors.ts";
 import { FileText, Layers3, Search } from "@/shared/components/Icon";
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 
 type AuthScreenMode = "login" | "register" | "reset";
 
+function readRecoveryFragment(): RecoveryLink | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.location.hash.replace(/^#/, "");
+  if (!raw) return null;
+  const params = new URLSearchParams(raw);
+  const uid = (params.get("uid") || "").trim();
+  const token = (params.get("token") || "").trim();
+  if (!uid || !token) return null;
+  return { uid, token };
+}
+
 export function LoginPage() {
   const { login, register, loginError, isAuthenticating } = useAuthContext();
-  const [mode, setMode] = useState<AuthScreenMode>("login");
+  const [resetLink, setResetLink] = useState<RecoveryLink | null>(() =>
+    readRecoveryFragment(),
+  );
+  const [mode, setMode] = useState<AuthScreenMode>(() =>
+    resetLink ? "reset" : "login",
+  );
   const [setupStatus, setSetupStatus] = useState<SetupStatusPayload | null>(
     null,
   );
@@ -24,9 +42,30 @@ export function LoginPage() {
   const [regUsername, setRegUsername] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [workspaceName, setWorkspaceName] = useState("Espacio principal");
-  const [resetEmail, setResetEmail] = useState("");
-  const [resetFeedback, setResetFeedback] = useState<string | null>(null);
-  const [resetBusy, setResetBusy] = useState(false);
+
+  useEffect(() => {
+    if (resetLink && window.location.hash) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, [resetLink]);
+
+  useEffect(() => {
+    function handleHashChange() {
+      const nextLink = readRecoveryFragment();
+      if (nextLink) {
+        setResetLink(nextLink);
+        setMode("reset");
+      }
+    }
+    window.addEventListener("hashchange", handleHashChange);
+    return () => {
+      window.removeEventListener("hashchange", handleHashChange);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -34,7 +73,7 @@ export function LoginPage() {
       .then((data) => {
         if (!active) return;
         setSetupStatus(data);
-        if (data.needs_setup) {
+        if (data.needs_setup && !resetLink) {
           setMode("register");
         }
       })
@@ -44,7 +83,7 @@ export function LoginPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [resetLink]);
 
   async function handleRegisterSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,20 +95,6 @@ export function LoginPage() {
         ? workspaceName.trim() || "Espacio principal"
         : undefined,
     });
-  }
-
-  async function handleResetSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setResetBusy(true);
-    setResetFeedback(null);
-    try {
-      const resp = await passwordResetRequest(resetEmail.trim());
-      setResetFeedback(resp.detail);
-    } catch (caught) {
-      setResetFeedback(toError(caught).message);
-    } finally {
-      setResetBusy(false);
-    }
   }
 
   return (
@@ -132,6 +157,7 @@ export function LoginPage() {
                 <input
                   type="email"
                   required
+                  maxLength={254}
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   autoComplete="email"
@@ -141,6 +167,7 @@ export function LoginPage() {
                 Usuario (opcional)
                 <input
                   type="text"
+                  maxLength={150}
                   value={regUsername}
                   onChange={(e) => setRegUsername(e.target.value)}
                   autoComplete="username"
@@ -151,6 +178,7 @@ export function LoginPage() {
                   Nombre del espacio
                   <input
                     type="text"
+                    maxLength={120}
                     value={workspaceName}
                     onChange={(e) => setWorkspaceName(e.target.value)}
                   />
@@ -162,6 +190,7 @@ export function LoginPage() {
                   type="password"
                   required
                   minLength={8}
+                  maxLength={128}
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
                   autoComplete="new-password"
@@ -186,38 +215,18 @@ export function LoginPage() {
           )}
 
           {mode === "reset" && (
-            <form className="login-card" onSubmit={handleResetSubmit}>
-              <div className="login-heading">
-                <h1>Recuperar acceso</h1>
-                <p>
-                  {setupStatus?.smtp_configured
-                    ? "Ingresa tu correo para solicitar instrucciones."
-                    : "Esta instalación no tiene servidor SMTP configurado; un administrador puede restablecer tu acceso de forma segura."}
-                </p>
-              </div>
-              <label>
-                Correo electrónico
-                <input
-                  type="email"
-                  required
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                />
-              </label>
-              {resetFeedback && (
-                <div className="login-error" role="status">
-                  {resetFeedback}
-                </div>
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                className="login-button"
-                busy={resetBusy}
-              >
-                Solicitar recuperación
-              </Button>
-            </form>
+            <PasswordRecovery
+              key={
+                resetLink ? `${resetLink.uid}:${resetLink.token}` : "request"
+              }
+              link={resetLink}
+              available={setupStatus?.smtp_configured}
+              retry={() => setResetLink(null)}
+              onBackToLogin={() => {
+                setResetLink(null);
+                setMode("login");
+              }}
+            />
           )}
 
           <div className="login-mode-actions">
@@ -225,7 +234,10 @@ export function LoginPage() {
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => setMode("login")}
+                onClick={() => {
+                  setResetLink(null);
+                  setMode("login");
+                }}
               >
                 Ya tengo cuenta
               </Button>
@@ -234,7 +246,10 @@ export function LoginPage() {
               <Button
                 type="button"
                 variant="ghost"
-                onClick={() => setMode("register")}
+                onClick={() => {
+                  setResetLink(null);
+                  setMode("register");
+                }}
               >
                 Crear cuenta
               </Button>
@@ -244,7 +259,7 @@ export function LoginPage() {
                 type="button"
                 variant="ghost"
                 onClick={() => {
-                  setResetFeedback(null);
+                  setResetLink(null);
                   setMode("reset");
                 }}
               >
