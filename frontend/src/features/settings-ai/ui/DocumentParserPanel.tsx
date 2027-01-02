@@ -73,8 +73,13 @@ export function DocumentParserPanel({
       );
       setSettings(updated);
       setSelectedTier(updated.tier);
+      const labelMap: Record<string, string> = {
+        flash: "Rápido",
+        basic: "Equilibrado (OCR y tablas)",
+        standard: "Máxima precisión",
+      };
       onNotice(
-        `Nivel de conversión documental actualizado a «${updated.tier}» (100 % local).`,
+        `Nivel de conversión documental actualizado a «${labelMap[updated.tier] || updated.tier}» (100 % local).`,
       );
     } catch (caught) {
       onError(

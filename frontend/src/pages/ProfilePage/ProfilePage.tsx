@@ -1,7 +1,6 @@
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import { useUiCapabilities } from "@/app/providers/UiCapabilitiesProvider.tsx";
 import { useUiPreferences } from "@/app/providers/UiPreferencesProvider.tsx";
-import { appRoutes } from "@/app/router/routes.ts";
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import { usePrivateAvatar } from "@/features/profile/hooks/usePrivateAvatar.ts";
 import { useProfile } from "@/features/profile/hooks/useProfile.ts";
@@ -148,7 +147,7 @@ function ProfileEditor({ onNavigate }: PageProps) {
 
     const maxSize = 5 * 1024 * 1024;
     if (file.size > maxSize) {
-      setUploadError("La imagen supera el límite de 5MB.");
+      setUploadError("La imagen supera el límite de 5 MiB.");
       return;
     }
 
@@ -189,7 +188,19 @@ function ProfileEditor({ onNavigate }: PageProps) {
   }
 
   function handleCancel() {
-    onNavigate?.(appRoutes.chat);
+    const info = profile?.additional_info || {};
+    const readText = (key: string) =>
+      typeof info[key] === "string" ? (info[key] as string) : "";
+    setEmail(profile?.email || currentUser?.email || "");
+    setPhoneNumber(profile?.phone_number || "");
+    setFullName(readText("full_name") || currentUser?.displayName || "");
+    setLocation(readText("location"));
+    setPosition(readText("position"));
+    setDepartment(readText("department"));
+    setPreferredLanguage("es");
+    setBio(readText("bio"));
+    setUploadError("");
+    clearSuccess();
   }
 
   return (
@@ -211,9 +222,11 @@ function ProfileEditor({ onNavigate }: PageProps) {
           </div>
           <div className="settings-kv-item">
             <span>Área / Departamento</span>
-            <strong>{department || "Sin área asignada"}</strong>
+            <strong>
+              {activeTenant?.area_name || department || "Sin área asignada"}
+            </strong>
           </div>
-          {activeTenantId && (
+          {activeTenantId && capabilities.canAdmin && (
             <div className="settings-kv-item">
               <span>ID del espacio</span>
               <div className="settings-copy-row">
@@ -502,7 +515,6 @@ function ProfileEditor({ onNavigate }: PageProps) {
                     style={{ paddingRight: "24px" }}
                   >
                     <option value="es">Español (ES)</option>
-                    <option value="en">English (EN)</option>
                   </select>
                 </div>
               </div>

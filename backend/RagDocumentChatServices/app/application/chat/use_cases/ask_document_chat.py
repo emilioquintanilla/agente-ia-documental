@@ -34,8 +34,8 @@ SUMMARY_KEYWORDS = (
 )
 
 ASSISTANT_ERROR_ANSWER = (
-    "No se pudo consultar el documento. Revisa la configuración de Groq y la disponibilidad "
-    "del modelo de embeddings local, y vuelve a intentarlo."
+    "No se pudo completar la consulta documental en este momento. "
+    "Vuelve a intentarlo en unos segundos o contacta al administrador si el problema persiste."
 )
 
 MIN_LEXICAL_FTS_RANK = 0.05

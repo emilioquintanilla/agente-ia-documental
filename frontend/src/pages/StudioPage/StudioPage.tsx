@@ -12,6 +12,7 @@ import {
   DOCUMENT_RENAMED_EVENT,
   type DocumentRenamedDetail,
 } from "@/features/documents/lib/document-title.ts";
+import type { Source } from "@/entities/conversation/model/types.ts";
 import {
   cancelStudioJob,
   createStudioArtifact,
@@ -20,11 +21,7 @@ import {
   type StudioArtifactRecord,
   type StudioJobRecord,
 } from "@/features/studio/api/studio.api.ts";
-import {
-  buildVerifiedEvidenceCsv,
-  triggerSafeFileDownload,
-  type VerifiedEvidenceRow,
-} from "@/features/studio/studioExport.ts";
+import { triggerSafeFileDownload } from "@/features/studio/studioExport.ts";
 import { Button } from "@/shared/components/Button/Button.tsx";
 import { PageHeader } from "@/shared/components/PageHeader/PageHeader.tsx";
 import { useSidebarState } from "@/shared/hooks/useSidebarState.ts";
@@ -45,7 +42,7 @@ import {
   Sparkles,
   Table2,
 } from "@/shared/components/Icon";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 const DELIVERABLE_TEMPLATES = [
   {
@@ -71,7 +68,7 @@ const DELIVERABLE_TEMPLATES = [
     description:
       "Matriz comparativa de datos clave con referencia por celda y exportación CSV.",
     prompt:
-      "Extrae una tabla de evidencia con indicadores, valores exactos y procedencia [Fuente N] sin inventar cifras.",
+      "Extrae una tabla comparativa en formato Markdown con indicadores, valores exactos y procedencia [Fuente N] sin inventar cifras.",
     icon: Table2,
   },
   {
@@ -88,6 +85,42 @@ const DELIVERABLE_TEMPLATES = [
 const TEMPLATE_LABELS: Record<string, string> = Object.fromEntries(
   DELIVERABLE_TEMPLATES.map((item) => [item.id, item.label]),
 );
+
+const JOB_STATUS_LABELS: Record<string, string> = {
+  PENDING: "Pendiente",
+  RUNNING: "En proceso",
+  COMPLETED: "Completado",
+  FAILED: "Con error",
+  CANCELLED: "Cancelado",
+};
+
+function sanitizeCsvCell(value: string): string {
+  const trimmed = value.trim();
+  const neutralized = /^[=+\-@\t\r]/.test(trimmed) ? `'${trimmed}` : trimmed;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+function extractMarkdownTableCsv(markdown: string): string | null {
+  const lines = markdown.split(/\r?\n/);
+  const rows: string[][] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith("|") || !line.endsWith("|")) {
+      if (rows.length >= 2) break;
+      continue;
+    }
+    const cells = line
+      .slice(1, -1)
+      .split("|")
+      .map((cell) => cell.trim());
+    if (cells.length === 0) continue;
+    const isSeparator = cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+    if (isSeparator) continue;
+    rows.push(cells);
+  }
+  if (rows.length < 2) return null;
+  return rows.map((row) => row.map(sanitizeCsvCell).join(",")).join("\n");
+}
 
 interface SelectableDoc {
   documentId: string;
@@ -119,6 +152,7 @@ export function StudioPage({ onNavigate }: PageProps) {
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [titleInput, setTitleInput] = useState("");
   const [draftMarkdown, setDraftMarkdown] = useState<string>("");
+  const [generatedSources, setGeneratedSources] = useState<Source[]>([]);
   const [resultView, setResultView] = useState<"preview" | "edit">("preview");
   const [copied, setCopied] = useState(false);
   const [manuallyEdited, setManuallyEdited] = useState(false);
@@ -158,9 +192,9 @@ export function StudioPage({ onNavigate }: PageProps) {
       setArtifacts(artRes.items || []);
       setJobs(jobRes.items || []);
       setStudioStatusMsg(null);
-    } catch (caught) {
+    } catch {
       setStudioStatusMsg(
-        `El almacenamiento de entregables guardados no está disponible en este momento (${toError(caught).message}). ` +
+        "El almacenamiento de entregables guardados no está disponible en este momento. " +
           "Aún puedes generar, revisar y descargar entregables en Markdown o CSV.",
       );
     }
@@ -209,10 +243,19 @@ export function StudioPage({ onNavigate }: PageProps) {
     try {
       const response = await askExistingDocuments(chatClient, {
         question: tpl.prompt,
-        sessionId: `studio-${selectedTemplate}`,
+        sessionId: `studio-${selectedTemplate}-${Date.now()}`,
         documentIds: selectedDocIds,
       });
+      if (response.providerStatus && response.providerStatus !== "ok") {
+        setError(
+          response.providerStatus === "insufficient_evidence"
+            ? "No se encontró evidencia suficiente en los documentos seleccionados para generar este entregable."
+            : "El motor de IA no pudo completar la generación en este momento. Inténtalo nuevamente en unos segundos.",
+        );
+        return;
+      }
       setDraftMarkdown(response.answer);
+      setGeneratedSources(response.sources || []);
       setResultView("preview");
       setManuallyEdited(false);
       if (!titleInput.trim()) {
@@ -221,7 +264,7 @@ export function StudioPage({ onNavigate }: PageProps) {
         );
       }
       setNotice(
-        `Entregable generado con ${response.sources.length} fuentes verificadas.`,
+        `Entregable generado con ${response.sources.length} ${response.sources.length === 1 ? "fuente verificada" : "fuentes verificadas"}.`,
       );
     } catch (caught) {
       setError(toError(caught).message);
@@ -238,6 +281,28 @@ export function StudioPage({ onNavigate }: PageProps) {
       return;
     }
     const tplLabel = TEMPLATE_LABELS[selectedTemplate] || selectedTemplate;
+    const realCitations = generatedSources
+      .filter((src) => Boolean(src.documentId || src.document_id))
+      .slice(0, 12)
+      .map((src, idx) => ({
+        document_id: String(src.documentId || src.document_id),
+        chunk_index:
+          typeof src.chunkIndex === "number"
+            ? src.chunkIndex
+            : typeof src.chunk_index === "number"
+              ? src.chunk_index
+              : idx,
+        quote_text: (
+          src.content ||
+          src.snippet ||
+          src.filename ||
+          "Cita verificada"
+        )
+          .trim()
+          .slice(0, 580),
+      }))
+      .filter((cit) => cit.quote_text.length >= 3);
+
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -247,27 +312,19 @@ export function StudioPage({ onNavigate }: PageProps) {
         title: titleInput.trim() || tplLabel,
         document_ids: selectedDocIds,
         content: {
-          schema_version: "1.0.0",
           template_id: selectedTemplate,
+          template_version: "1.0.0",
           title: titleInput.trim() || tplLabel,
-          sections: [
-            {
-              id: "main",
-              heading: "Resultado generado",
-              claims: [
-                {
-                  text: draftMarkdown.slice(0, 1800),
-                  citations: [
-                    {
-                      document_id: selectedDocIds[0],
-                      chunk_index: 0,
-                      quote_text: draftMarkdown.slice(0, 120),
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
+          body_md: draftMarkdown.slice(0, 32000),
+          claims:
+            realCitations.length > 0
+              ? [
+                  {
+                    statement: (titleInput.trim() || tplLabel).slice(0, 1180),
+                    citations: realCitations,
+                  },
+                ]
+              : [],
         },
       });
       setArtifacts((prev) => [saved, ...prev]);
@@ -292,12 +349,9 @@ export function StudioPage({ onNavigate }: PageProps) {
     }
   }
 
-  const verifiedCsvRows: VerifiedEvidenceRow[] = selectedDocIds.map(
-    (docId, idx) => ({
-      label: docs.find((d) => d.documentId === docId)?.filename || docId,
-      value: idx + 1,
-      provenance: `${docId}#0`,
-    }),
+  const extractedTableCsv = useMemo(
+    () => extractMarkdownTableCsv(draftMarkdown),
+    [draftMarkdown],
   );
 
   return (
@@ -592,17 +646,22 @@ export function StudioPage({ onNavigate }: PageProps) {
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={verifiedCsvRows.length === 0}
-                  onClick={() =>
-                    triggerSafeFileDownload(
-                      buildVerifiedEvidenceCsv(verifiedCsvRows),
-                      `${selectedTemplate}-evidence.csv`,
-                      "text/csv;charset=utf-8",
-                    )
+                  disabled={!extractedTableCsv}
+                  title={
+                    extractedTableCsv
+                      ? "Descargar tabla extraída en formato CSV"
+                      : "Genera un entregable con tabla comparativa para exportar en CSV"
                   }
+                  onClick={() => {
+                    if (!extractedTableCsv) return;
+                    triggerSafeFileDownload(
+                      extractedTableCsv,
+                      `${selectedTemplate}-tabla.csv`,
+                      "text/csv;charset=utf-8",
+                    );
+                  }}
                 >
-                  <Download size={14} aria-hidden="true" /> Descargar CSV
-                  verificado
+                  <Download size={14} aria-hidden="true" /> Descargar tabla CSV
                 </Button>
               </div>
             </section>
@@ -645,7 +704,7 @@ export function StudioPage({ onNavigate }: PageProps) {
                       <li key={job.job_id} className="ui-toolbar-row">
                         <span>
                           {TEMPLATE_LABELS[job.template_id] || job.template_id}{" "}
-                          — {job.status}
+                          — {JOB_STATUS_LABELS[job.status] || job.status}
                         </span>
                         {(job.status === "PENDING" ||
                           job.status === "RUNNING") && (

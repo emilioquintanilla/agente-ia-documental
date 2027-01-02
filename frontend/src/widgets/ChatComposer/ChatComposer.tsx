@@ -28,6 +28,7 @@ interface ComposerProps {
   isStarterState?: boolean;
   disclaimer?: string;
   onDictate: (transcript: string) => void;
+  canAttach?: boolean;
 }
 
 export function ChatComposer({
@@ -45,6 +46,7 @@ export function ChatComposer({
   isStarterState = false,
   disclaimer,
   onDictate,
+  canAttach = true,
 }: ComposerProps) {
   const dictation = useDictation(onDictate);
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -87,16 +89,18 @@ export function ChatComposer({
         </div>
       )}
       <div className="composer-box">
-        <button
-          className="attach-button"
-          type="button"
-          onClick={onOpenFilePicker}
-          disabled={isBusy}
-          aria-label="Adjuntar documento"
-          title={`Adjuntar documento (${SUPPORTED_DOCUMENT_FORMATS_LABEL})`}
-        >
-          <Plus size={20} />
-        </button>
+        {canAttach && (
+          <button
+            className="attach-button"
+            type="button"
+            onClick={onOpenFilePicker}
+            disabled={isBusy}
+            aria-label="Adjuntar documento"
+            title={`Adjuntar documento (${SUPPORTED_DOCUMENT_FORMATS_LABEL})`}
+          >
+            <Plus size={20} />
+          </button>
+        )}
         <textarea
           aria-label="Pregunta documental"
           aria-describedby="composer-help"

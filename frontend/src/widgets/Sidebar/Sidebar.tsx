@@ -334,7 +334,7 @@ export function Sidebar({
         ) : (
           <>
             <Brand variant="compact" />
-            <IconButton onClick={onClose} aria-label="Cerrar menu">
+            <IconButton onClick={onClose} aria-label="Cerrar menú">
               <PanelLeftClose size={19} />
             </IconButton>
           </>

@@ -37,6 +37,7 @@ interface DocumentResultCardProps {
     delete?: boolean;
     assign?: boolean;
     manage?: boolean;
+    chat?: boolean;
   };
 }
 
@@ -57,7 +58,8 @@ export function DocumentResultCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const canSendToChat = document.status === "PROCESSED";
+  const canSendToChat =
+    document.status === "PROCESSED" && permissions.chat !== false;
   const canDownload = permissions.download !== false;
   const canDelete = permissions.delete !== false;
   const canAssign = Boolean(permissions.assign);
@@ -69,9 +71,10 @@ export function DocumentResultCard({
     setMenuOpen(false);
   };
 
+  const chunkCount = document.chunkCount || 1;
   const formattedSize = document.size_bytes
     ? formatBytes(document.size_bytes)
-    : `${document.chunkCount || 1} fragmentos`;
+    : `${chunkCount} ${chunkCount === 1 ? "fragmento" : "fragmentos"}`;
 
   return (
     <article
@@ -152,14 +155,16 @@ export function DocumentResultCard({
                 </button>
               ) : null}
 
-              <button
-                className="dropdown-item"
-                onClick={() => handleAction(onMoveToFolder)}
-                type="button"
-              >
-                <FolderInput size={14} />
-                <span>Mover a carpeta</span>
-              </button>
+              {canManage && (
+                <button
+                  className="dropdown-item"
+                  onClick={() => handleAction(onMoveToFolder)}
+                  type="button"
+                >
+                  <FolderInput size={14} />
+                  <span>Mover a carpeta</span>
+                </button>
+              )}
 
               <button
                 className="dropdown-item"
@@ -171,16 +176,20 @@ export function DocumentResultCard({
                 <span>Asignar</span>
               </button>
 
-              <button
-                className="dropdown-item"
-                disabled={!canSendToChat}
-                onClick={() => handleAction(onSendToChat)}
-                type="button"
-                title={!canSendToChat ? "El archivo debe estar procesado" : ""}
-              >
-                <FileText size={14} />
-                <span>Enviar al chat</span>
-              </button>
+              {permissions.chat !== false && (
+                <button
+                  className="dropdown-item"
+                  disabled={!canSendToChat}
+                  onClick={() => handleAction(onSendToChat)}
+                  type="button"
+                  title={
+                    !canSendToChat ? "El archivo debe estar procesado" : ""
+                  }
+                >
+                  <FileText size={14} />
+                  <span>Enviar al chat</span>
+                </button>
+              )}
 
               <div className="dropdown-divider" />
 

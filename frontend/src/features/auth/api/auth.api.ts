@@ -113,6 +113,7 @@ export interface SetupStatusPayload {
   google_login_enabled: boolean;
   google_client_id: string | null;
   smtp_configured: boolean;
+  allow_self_registration?: boolean;
 }
 
 export interface RegisterPayload {

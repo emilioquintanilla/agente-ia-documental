@@ -44,11 +44,16 @@ export function computeUiCapabilities(
     ? "Usuario"
     : roleLabel;
 
-  const canUseChat = isSuperuser || hasTenantPermission(user, "use_chat");
-  const canUseIntegrations =
-    isSuperuser ||
-    hasTenantPermission(user, "use_google_drive") ||
-    hasTenantPermission(user, "use_sharepoint");
+  const rawPermissions = user?.permissions || [];
+  const hasExplicitPermission = (permission: string) =>
+    rawPermissions.includes(permission);
+
+  const canUseChat = effectiveSimulating
+    ? hasExplicitPermission("use_chat") || hasExplicitPermission("*")
+    : isSuperuser || hasTenantPermission(user, "use_chat");
+  const canUseIntegrations = effectiveSimulating
+    ? false
+    : isSuperuser || hasTenantPermission(user, "use_google_drive");
 
   const realCanAdmin = isRealAdmin;
   const realCanManageAiSettings =
@@ -60,18 +65,18 @@ export function computeUiCapabilities(
     : realCanManageAiSettings;
   const showAdminSection = canAdmin || canManageAiSettings;
 
-  const canUploadDocuments =
-    (!effectiveSimulating && isRealAdmin) ||
-    hasTenantPermission(user, "upload_documents");
-  const canManageDocuments =
-    (!effectiveSimulating && isRealAdmin) ||
-    hasTenantPermission(user, "manage_documents");
-  const canAssignDocuments =
-    (!effectiveSimulating && isRealAdmin) ||
-    hasTenantPermission(user, "assign_documents");
-  const canDownloadDocuments =
-    (!effectiveSimulating && isRealAdmin) ||
-    hasTenantPermission(user, "download_documents");
+  const canUploadDocuments = effectiveSimulating
+    ? false
+    : isRealAdmin || hasTenantPermission(user, "upload_documents");
+  const canManageDocuments = effectiveSimulating
+    ? false
+    : isRealAdmin || hasTenantPermission(user, "manage_documents");
+  const canAssignDocuments = effectiveSimulating
+    ? false
+    : isRealAdmin || hasTenantPermission(user, "assign_documents");
+  const canDownloadDocuments = effectiveSimulating
+    ? hasExplicitPermission("download_documents") || hasExplicitPermission("*")
+    : isRealAdmin || hasTenantPermission(user, "download_documents");
 
   return {
     isSuperuser,

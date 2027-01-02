@@ -1,5 +1,6 @@
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
 import { useConversationsContext } from "@/app/providers/ConversationsProvider.tsx";
+import { useUiCapabilities } from "@/app/providers/UiCapabilitiesProvider.tsx";
 import { useUiPreferences } from "@/app/providers/UiPreferencesProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import type { PageProps } from "@/app/router/useAppRouter.ts";
@@ -56,6 +57,7 @@ export function ChatPage({ onNavigate }: PageProps) {
     profile,
     storageScope,
   } = useAuthContext();
+  const capabilities = useUiCapabilities();
   const { preferences, branding, effectiveQuickPrompts } = useUiPreferences();
   const [sidebarOpen, setSidebarOpen] = useSidebarState();
   const [transfersOpen, setTransfersOpen] = useState(false);
@@ -379,6 +381,7 @@ export function ChatPage({ onNavigate }: PageProps) {
       selectedFile={documentUpload.selectedFile}
       isStarterState={isStarterState}
       disclaimer={branding.chatDisclaimer}
+      canAttach={capabilities.canUploadDocuments}
       onDictate={(transcript) =>
         chat.setQuestion((prev) => prev + (prev ? " " : "") + transcript)
       }
@@ -393,6 +396,8 @@ export function ChatPage({ onNavigate }: PageProps) {
         isStarterState ? "Chat" : activeConversation?.title || "Conversación"
       }
       onNavigate={onNavigate}
+      canUseChat={capabilities.canUseChat}
+      showNotificationBadge={preferences.showNotificationBadge}
       sidebar={
         <Sidebar
           collapsed={!sidebarOpen}
@@ -430,17 +435,19 @@ export function ChatPage({ onNavigate }: PageProps) {
             </span>
           </div>
           <div className="chat-header-actions">
-            <button
-              type="button"
-              className="export-history-trigger"
-              onClick={() => {
-                setExportsOpen(true);
-                pdfExports.controller.refresh();
-              }}
-            >
-              <FileDown size={16} aria-hidden="true" />
-              Exportaciones
-            </button>
+            {capabilities.canDownloadDocuments && (
+              <button
+                type="button"
+                className="export-history-trigger"
+                onClick={() => {
+                  setExportsOpen(true);
+                  pdfExports.controller.refresh();
+                }}
+              >
+                <FileDown size={16} aria-hidden="true" />
+                Exportaciones
+              </button>
+            )}
             <AgentModeSelector
               mode={executionMode}
               capabilities={agentCapabilities}
@@ -464,7 +471,11 @@ export function ChatPage({ onNavigate }: PageProps) {
           historyError={historyError}
           historyLoading={historyLoading}
           onLoadOlderMessages={loadOlderMessages}
-          onExportMessagePdf={handleExportMessagePdf}
+          onExportMessagePdf={
+            capabilities.canDownloadDocuments
+              ? handleExportMessagePdf
+              : undefined
+          }
           pdfExportState={pdfExports}
           starterComposer={isStarterState ? composerElement : undefined}
           isBusy={chat.isBusy}
@@ -472,9 +483,15 @@ export function ChatPage({ onNavigate }: PageProps) {
           messagesRef={messagesRef}
         />
         {pdfExports.busyKey && (
-          <button type="button" onClick={pdfExports.controller.cancelPending}>
-            Cancelar PDF
-          </button>
+          <div className="message-history-controls">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={pdfExports.controller.cancelPending}
+            >
+              Cancelar exportación PDF
+            </button>
+          </div>
         )}
 
         {agentCapabilities?.agents_enabled && (

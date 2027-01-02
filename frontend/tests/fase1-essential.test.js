@@ -137,7 +137,7 @@ test("Fase 1.3: SourceList and SourceExcerptModal show exact excerpt and hide em
         'class="source-badge-meta source-badge-meta--section" title="Aprobaciones"',
       ),
     );
-    assert.ok(listHtml.includes("86 %"));
+    assert.ok(!listHtml.includes("86 %"));
     assert.ok(listHtml.includes("notas_internas.docx"));
     assert.ok(!listHtml.includes("Pág. null"));
 
@@ -153,7 +153,7 @@ test("Fase 1.3: SourceList and SourceExcerptModal show exact excerpt and hide em
     assert.ok(pdfModalHtml.includes("Artículo 14: Toda compra superior a 500 USD"));
     assert.ok(pdfModalHtml.includes("Pág. 7"));
     assert.ok(pdfModalHtml.includes("Aprobaciones"));
-    assert.ok(pdfModalHtml.includes("Fragmento #3"));
+    assert.ok(!pdfModalHtml.includes("Fragmento #3"));
     assert.ok(pdfModalHtml.includes("Siguiente"));
 
     const docxModalHtml = renderToStaticMarkup(
@@ -172,6 +172,6 @@ test("Fase 1.3: SourceList and SourceExcerptModal show exact excerpt and hide em
     );
     assert.ok(!docxModalHtml.includes("Pág."));
     assert.ok(!docxModalHtml.includes("Fragmento #"));
-    assert.ok(docxModalHtml.includes("Relevancia 71 %"));
+    assert.ok(!docxModalHtml.includes("Relevancia 71 %"));
   });
 });

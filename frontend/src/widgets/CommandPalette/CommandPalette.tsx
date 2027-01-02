@@ -19,13 +19,24 @@ export function buildCommandItems(permissions: {
 }): CommandItem[] {
   const items: CommandItem[] = [];
   if (permissions.canUseChat) {
-    items.push({
-      id: "chat",
-      label: "Chat documental y Agente IA",
-      description: "Consultar documentos con RAG híbrido, Agente y Code Mode",
-      route: appRoutes.chat,
-      keywords: "chat rag agente code mode preguntas citas",
-    });
+    items.push(
+      {
+        id: "chat",
+        label: "Chat documental",
+        description:
+          "Consultar documentos vigentes con respuestas respaldadas por citas",
+        route: appRoutes.chat,
+        keywords: "chat preguntas citas documentos asistente",
+      },
+      {
+        id: "studio",
+        label: "Knowledge Studio",
+        description:
+          "Resúmenes ejecutivos, informes estructurados y tablas comparativas",
+        route: appRoutes.studio,
+        keywords: "studio informes resumenes entregables tablas",
+      },
+    );
   }
   items.push(
     {
@@ -37,18 +48,10 @@ export function buildCommandItems(permissions: {
     },
     {
       id: "assignments",
-      label: "Asignaciones y firmas",
-      description: "Revisar y aprobar documentos asignados",
+      label: "Asignaciones y conformidad",
+      description: "Revisar, aprobar y registrar conformidad sobre documentos",
       route: appRoutes.documentAssignments,
-      keywords: "asignaciones firmas aprobaciones revision",
-    },
-    {
-      id: "studio",
-      label: "Knowledge Studio",
-      description:
-        "Informes citados, tablas de evidencia, tarjetas SM-2 y quiz",
-      route: appRoutes.studio,
-      keywords: "studio informes resumenes flashcards quiz grafos",
+      keywords: "asignaciones conformidad aprobaciones revision",
     },
     {
       id: "profile",

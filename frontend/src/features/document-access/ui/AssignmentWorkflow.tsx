@@ -109,7 +109,7 @@ export function AssignmentWorkflowList({
     <section className="documents-list-section">
       <div className="section-header-row">
         <h3>
-          {isAssigned ? "Documentos asignados a mi" : "Documentos que gestiono"}
+          {isAssigned ? "Documentos asignados a mí" : "Documentos que gestiono"}
         </h3>
         <span className="section-header-badge">
           {assignments.length} asignaciones cargadas
@@ -223,7 +223,7 @@ export function AssignmentWorkflowList({
           <div className="empty-documents">
             {isAssigned
               ? "No tienes documentos asignados."
-              : "Aun no gestionas asignaciones."}
+              : "Aún no gestionas asignaciones."}
           </div>
         )}
       </div>

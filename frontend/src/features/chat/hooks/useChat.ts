@@ -31,18 +31,18 @@ function assistantErrorMessage(
   action = "completar la solicitud",
 ) {
   const reason = error?.message ? ` ${error.message}` : "";
-  return `Lo siento, ahora no puedo ${action}.${reason} Revisa la configuracion del proveedor de IA y vuelve a intentarlo.`;
+  return `Lo siento, ahora no puedo ${action}.${reason} Inténtalo nuevamente en unos momentos.`;
 }
 
 function providerStatusMessage(status?: string): string | null {
   if (status === "not_configured") {
-    return "El proveedor de IA (Groq) no está configurado. Un administrador puede conectarlo desde Configuración IA sin reiniciar el sistema; la búsqueda y biblioteca siguen disponibles.";
+    return "El motor de respuestas de IA aún no está configurado en este espacio. Un administrador puede activarlo sin reiniciar el sistema; la búsqueda y la biblioteca siguen disponibles.";
   }
   if (status === "auth_error") {
-    return "La clave de Groq configurada fue rechazada por el proveedor. Revisa o reemplaza la credencial en Configuración IA.";
+    return "La credencial del motor de IA fue rechazada. Solicita a un administrador revisar o actualizar la configuración del servicio.";
   }
   if (status === "rate_limited") {
-    return "Groq reportó límite de tasa temporal. Espera unos segundos y vuelve a intentarlo.";
+    return "El motor de IA alcanzó su límite temporal de solicitudes. Espera unos segundos y vuelve a intentarlo.";
   }
   return null;
 }

@@ -864,13 +864,15 @@ export function DocumentSearchPage({
               >
                 <RefreshCw size={15} aria-hidden="true" /> Actualizar
               </button>
-              <button
-                className="action-button-secondary"
-                type="button"
-                onClick={() => setCreateFolderModalOpen(true)}
-              >
-                <Folder size={15} aria-hidden="true" /> Nueva Carpeta
-              </button>
+              {(canUploadDocuments || canManageDocuments) && (
+                <button
+                  className="action-button-secondary"
+                  type="button"
+                  onClick={() => setCreateFolderModalOpen(true)}
+                >
+                  <Folder size={15} aria-hidden="true" /> Nueva Carpeta
+                </button>
+              )}
               <div className="library-add-dropdown-wrap">
                 <button
                   ref={addTriggerRef}
@@ -1055,15 +1057,17 @@ export function DocumentSearchPage({
                 <Check size={14} aria-hidden="true" />
                 <span>Asignados a mí</span>
               </button>
-              <button
-                type="button"
-                className={`documents-pill-filter ${isManagedView ? "active" : ""}`.trim()}
-                aria-pressed={isManagedView}
-                onClick={() => onNavigate?.(appRoutes.documentManaged)}
-              >
-                <Send size={14} aria-hidden="true" />
-                <span>Gestionados</span>
-              </button>
+              {canAssignDocuments && (
+                <button
+                  type="button"
+                  className={`documents-pill-filter ${isManagedView ? "active" : ""}`.trim()}
+                  aria-pressed={isManagedView}
+                  onClick={() => onNavigate?.(appRoutes.documentManaged)}
+                >
+                  <Send size={14} aria-hidden="true" />
+                  <span>Gestionados</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1408,6 +1412,7 @@ export function DocumentSearchPage({
                         delete: canManageDocuments,
                         download: canDownloadDocuments,
                         manage: canManageDocuments,
+                        chat: capabilities.canUseChat,
                       }}
                     />
                   ))}

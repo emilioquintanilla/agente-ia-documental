@@ -16,12 +16,16 @@ export function AppShell({
   onSidebarChange,
   pageTitle = "KronDocs",
   onNavigate,
+  canUseChat = true,
+  showNotificationBadge = true,
 }: PropsWithChildren<{
   sidebarOpen: boolean;
   sidebar: ReactNode;
   onSidebarChange: (open: boolean) => void;
   pageTitle?: string;
   onNavigate?: (route: string) => void;
+  canUseChat?: boolean;
+  showNotificationBadge?: boolean;
 }>) {
   const mobile = useMediaQuery("(max-width: 767px)");
   const sidebarResize = useSidebarWidth(!mobile && sidebarOpen);
@@ -86,7 +90,7 @@ export function AppShell({
                   type="button"
                   className="mobile-notifications-btn"
                   aria-label={
-                    unreadCount > 0
+                    showNotificationBadge && unreadCount > 0
                       ? `Notificaciones (${unreadCount} sin leer)`
                       : "Notificaciones"
                   }
@@ -94,7 +98,7 @@ export function AppShell({
                   onClick={handleMobileNotifications}
                 >
                   <Bell size={18} aria-hidden="true" />
-                  {unreadCount > 0 && (
+                  {showNotificationBadge && unreadCount > 0 && (
                     <span
                       className="notifications-bell-badge"
                       aria-hidden="true"
@@ -103,7 +107,7 @@ export function AppShell({
                     </span>
                   )}
                 </button>
-                {onNavigate ? (
+                {onNavigate && canUseChat ? (
                   <IconButton
                     className="mobile-new-chat-btn"
                     aria-label="Nuevo chat"

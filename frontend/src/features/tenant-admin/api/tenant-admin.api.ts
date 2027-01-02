@@ -71,7 +71,6 @@ const TENANT_PERMISSION_OPTIONS = [
   "manage_groups",
   "use_chat",
   "use_google_drive",
-  "use_sharepoint",
   "view_audit_logs",
 ];
 

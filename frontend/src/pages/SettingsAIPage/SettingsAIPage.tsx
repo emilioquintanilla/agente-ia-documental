@@ -338,7 +338,18 @@ export function SettingsAIPage({ onNavigate }: PageProps) {
                 <>
                   {" "}
                   · Última verificación:{" "}
-                  <span>{settings.last_check.result}</span>
+                  <span>
+                    {(
+                      {
+                        ok: "Exitosa",
+                        auth_error: "Clave rechazada",
+                        rate_limited: "Límite temporal",
+                        timeout: "Tiempo de espera agotado",
+                        error: "Error de conexión",
+                        not_configured: "Sin configurar",
+                      } as Record<string, string>
+                    )[settings.last_check.result] || settings.last_check.result}
+                  </span>
                 </>
               )}
             </p>

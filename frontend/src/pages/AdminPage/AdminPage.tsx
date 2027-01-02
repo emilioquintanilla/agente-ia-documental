@@ -472,25 +472,12 @@ export function AdminPage({
               <div className="admin-tenant-meta">
                 <strong>{selectedTenant?.name || "Sin organización"}</strong>
                 <span>
-                  {selectedTenant?.tenantId ||
-                    "Crea o selecciona una organización"}
+                  {selectedTenant
+                    ? "taxId" in selectedTenant && selectedTenant.taxId
+                      ? `Identificador fiscal: ${selectedTenant.taxId}`
+                      : "Organización activa"
+                    : "Crea o selecciona una organización"}
                 </span>
-              </div>
-              <div className="settings-actions-row">
-                <button
-                  type="button"
-                  className={isUsersSection ? "btn-secondary" : "btn-primary"}
-                  onClick={() => onNavigate(appRoutes.admin)}
-                >
-                  Organización y áreas
-                </button>
-                <button
-                  type="button"
-                  className={isUsersSection ? "btn-primary" : "btn-secondary"}
-                  onClick={() => onNavigate(appRoutes.adminUsers)}
-                >
-                  Usuarios, grupos y roles
-                </button>
               </div>
             </div>
 

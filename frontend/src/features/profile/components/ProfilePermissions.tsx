@@ -1,60 +1,85 @@
+import { useUiCapabilities } from "@/app/providers/UiCapabilitiesProvider.tsx";
 import type { AuthUser } from "@/entities/auth/model/types.ts";
+import {
+  formatTenantRoleLabel,
+  PERMISSION_LABELS,
+} from "@/features/tenant-admin/lib/roleTemplates.ts";
+
 export function ProfilePermissions({ user }: { user: AuthUser }) {
+  const capabilities = useUiCapabilities();
   const membership = user?.tenantMemberships?.find(
     (item) => String(item.tenant_id) === String(user.activeTenantId),
   );
-  const permissions = [
+  const rawPermissions = [
     ...new Set(
-      (user?.permissions || []).filter((item) => typeof item === "string"),
+      (user?.permissions || []).filter(
+        (item): item is string =>
+          typeof item === "string" && item !== "use_sharepoint",
+      ),
     ),
-  ].sort();
+  ];
+
+  const readablePermissions = capabilities.simulatingUserView
+    ? [
+        ...(capabilities.canUseChat
+          ? ["Usar el chat documental y Studio"]
+          : []),
+        ...(capabilities.canDownloadDocuments
+          ? ["Ver y descargar documentos autorizados"]
+          : ["Ver documentos autorizados"]),
+      ]
+    : rawPermissions.includes("*")
+      ? ["Acceso administrativo completo en la organización"]
+      : rawPermissions
+          .map((code) => PERMISSION_LABELS[code])
+          .filter((label): label is string => Boolean(label))
+          .sort((a, b) => a.localeCompare(b, "es"));
+
+  const roleDisplay = capabilities.simulatingUserView
+    ? "Usuario estándar (vista simulada)"
+    : user?.activeTenantRole
+      ? formatTenantRoleLabel(user.activeTenantRole)
+      : capabilities.effectiveRoleLabel;
+
   return (
     <section
       className="profile-card profile-permissions"
       aria-labelledby="profile-permissions-title"
     >
       <div className="profile-card-header">
-        <h3 id="profile-permissions-title">Permisos efectivos de la sesión</h3>
+        <h3 id="profile-permissions-title">Detalle de alcance en el espacio</h3>
         <p>
-          Auth determina estos permisos para el tenant activo. Los servicios
-          comprueban cada operación.
+          Resumen de los permisos asignados a tu cuenta en la organización
+          activa.
         </p>
       </div>
       <dl>
-        <dt>Tenant activo</dt>
+        <dt>Organización activa</dt>
+        <dd>{membership?.tenant_name || "Espacio principal"}</dd>
+        <dt>Rol asignado</dt>
+        <dd>{roleDisplay}</dd>
+        <dt>Grupos de trabajo</dt>
         <dd>
-          {membership?.tenant_name ||
-            user?.activeTenantId ||
-            "Sin tenant activo"}
+          {capabilities.simulatingUserView
+            ? "Simulación de usuario estándar"
+            : membership?.groups?.join(", ") || "Sin grupos asignados"}
         </dd>
-        <dt>Rol activo</dt>
-        <dd>{user?.activeTenantRole || "Sin rol asignado"}</dd>
-        <dt>Grupos del tenant activo</dt>
-        <dd>{membership?.groups?.join(", ") || "Sin grupos asignados"}</dd>
       </dl>
-      {user?.isSuperuser && (
-        <p>
-          Superusuario del sistema. El alcance sigue sujeto a cada servicio.
-        </p>
+      {user?.isSuperuser && !capabilities.simulatingUserView && (
+        <p>Tu cuenta cuenta con administración global sobre la plataforma.</p>
       )}
-      {permissions.length ? (
+      {readablePermissions.length ? (
         <ul aria-label="Permisos efectivos">
-          {permissions.map((permission) => (
-            <li key={permission}>
-              <code>
-                {permission === "*"
-                  ? "* (todos los permisos de Auth)"
-                  : permission}
-              </code>
-            </li>
+          {readablePermissions.map((label) => (
+            <li key={label}>{label}</li>
           ))}
         </ul>
       ) : (
-        <p>No hay permisos efectivos asignados en esta sesión.</p>
+        <p>No hay permisos adicionales asignados en esta sesión.</p>
       )}
       <p>
-        Staff y los grupos globales no conceden por sí solos permisos del
-        tenant. Los cambios se consultan de nuevo al renovar la sesión.
+        Los cambios de rol o grupo se reflejan automáticamente al actualizar la
+        sesión.
       </p>
     </section>
   );

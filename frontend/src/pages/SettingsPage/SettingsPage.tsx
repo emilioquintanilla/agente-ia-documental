@@ -557,7 +557,7 @@ function AssistantSection() {
             onChange={(event) =>
               updatePreferences({ greetingAlias: event.target.value })
             }
-            placeholder="Ej. Ana o Equipo Legal (si queda vacío se usa tu perfil)"
+            placeholder="Ej. Ana o Equipo de Operaciones (si queda vacío se usa tu perfil)"
           />
         </div>
 
@@ -1031,7 +1031,7 @@ function AboutSection() {
       <div className="settings-kv-list">
         <div className="settings-kv-item">
           <span>Edición</span>
-          <strong>Institutional Workspace · Fase 2</strong>
+          <strong>KronDocs · Document Intelligence</strong>
         </div>
         <div className="settings-kv-item">
           <span>Motor documental</span>

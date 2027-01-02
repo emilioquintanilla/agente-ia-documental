@@ -329,25 +329,9 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
                             {formattedDate.local}
                           </td>
                           <td>
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: "2px",
-                              }}
-                            >
-                              <strong>
-                                {formatAuditActionLabel(row.action)}
-                              </strong>
-                              <code
-                                style={{
-                                  fontSize: "0.74rem",
-                                  color: "var(--foreground-subtle)",
-                                }}
-                              >
-                                {row.action}
-                              </code>
-                            </div>
+                            <strong>
+                              {formatAuditActionLabel(row.action)}
+                            </strong>
                           </td>
                           <td>{formatAuditResourceLabel(row.resource_type)}</td>
                           <td>{summarizeAuditMetadata(row.metadata)}</td>

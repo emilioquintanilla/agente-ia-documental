@@ -110,15 +110,9 @@ export function SourceExcerptModal({
 
   if (!isOpen || !source || activeIndex === null) return null;
 
-  const title =
-    source.filename ||
-    source.documentId ||
-    source.document_id ||
-    `Fuente ${activeIndex + 1}`;
+  const title = source.filename?.trim() || `Fuente ${activeIndex + 1}`;
   const page = extractSourcePage(source);
   const section = extractSourceSection(source);
-  const chunkIndex = extractSourceChunkIndex(source);
-  const relevance = formatSourceRelevance(source.score);
   const excerpt = (source.content || source.snippet || "").trim();
 
   async function handleCopy() {
@@ -183,26 +177,13 @@ export function SourceExcerptModal({
           <h2 id="source-drawer-title">{title}</h2>
         </div>
 
-        {(page !== null ||
-          section !== null ||
-          chunkIndex !== null ||
-          relevance !== null) && (
+        {(page !== null || section !== null) && (
           <div className="source-drawer-meta" aria-label="Metadatos de la cita">
             {page !== null && (
               <span className="source-meta-pill">Pág. {page}</span>
             )}
             {section !== null && (
               <span className="source-meta-pill">{section}</span>
-            )}
-            {chunkIndex !== null && (
-              <span className="source-meta-pill">
-                Fragmento #{chunkIndex + 1}
-              </span>
-            )}
-            {relevance !== null && (
-              <span className="source-meta-pill source-meta-pill--score">
-                Relevancia {relevance}
-              </span>
             )}
           </div>
         )}
