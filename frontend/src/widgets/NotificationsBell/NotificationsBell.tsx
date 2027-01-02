@@ -54,9 +54,31 @@ export function NotificationsBell({
 
   if (!notifications) return null;
 
-  const { items, unreadCount, loading, error, refresh, markAsRead } =
-    notifications;
+  const {
+    items,
+    unreadCount,
+    loading,
+    error,
+    refresh,
+    markAsRead,
+    markAllAsRead,
+  } = notifications;
   const showBadge = preferences.showNotificationBadge && unreadCount > 0;
+
+  function handleOpenNotification(notification: (typeof items)[number]) {
+    if (notification.status === "UNREAD") {
+      void markAsRead(notification);
+    }
+    setOpen(false);
+    if (!onNavigate) return;
+    if (notification.assignmentId) {
+      onNavigate(appRoutes.documentAssignments);
+    } else if (notification.documentId) {
+      onNavigate(appRoutes.documents);
+    } else {
+      onNavigate(appRoutes.documentNotifications);
+    }
+  }
 
   function togglePopover() {
     if (variant === "sidebar" && isMobile) {
@@ -85,6 +107,18 @@ export function NotificationsBell({
           </span>
         </div>
         <div className="notifications-popover-header-actions">
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              className="notifications-mark-read-btn"
+              onClick={() => void markAllAsRead()}
+              disabled={loading}
+              title="Marcar todas como leídas"
+            >
+              <Check size={13} aria-hidden="true" />
+              <span>Marcar todas</span>
+            </button>
+          )}
           <button
             type="button"
             className="notifications-popover-refresh"
@@ -120,9 +154,21 @@ export function NotificationsBell({
           </p>
         )}
         {items.length === 0 && !loading ? (
-          <p className="notifications-popover-empty">
-            No tienes notificaciones pendientes.
-          </p>
+          <div className="notifications-popover-empty">
+            <p>No tienes notificaciones pendientes.</p>
+            {onNavigate && (
+              <button
+                type="button"
+                className="notifications-popover-link"
+                onClick={() => {
+                  setOpen(false);
+                  onNavigate(appRoutes.documentAssignments);
+                }}
+              >
+                Ir a mis asignaciones
+              </button>
+            )}
+          </div>
         ) : (
           <ul className="notifications-popover-list">
             {items.map((notification) => {
@@ -132,11 +178,24 @@ export function NotificationsBell({
                   key={notification.notificationId}
                   className={`notifications-popover-item ${isUnread ? "is-unread" : ""}`.trim()}
                 >
-                  <div className="notifications-popover-item-copy">
+                  <button
+                    type="button"
+                    className="notifications-popover-item-copy"
+                    style={{
+                      background: "transparent",
+                      border: 0,
+                      padding: 0,
+                      textAlign: "left",
+                      cursor: "pointer",
+                      color: "inherit",
+                      flex: 1,
+                    }}
+                    onClick={() => handleOpenNotification(notification)}
+                  >
                     <strong>{notification.title}</strong>
                     {notification.body && <p>{notification.body}</p>}
                     <small>{formatDate(notification.createdAt)}</small>
-                  </div>
+                  </button>
                   {isUnread && (
                     <button
                       type="button"

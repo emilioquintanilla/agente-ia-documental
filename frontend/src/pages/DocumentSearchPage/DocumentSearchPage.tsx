@@ -6,16 +6,23 @@ import type {
 } from "@/entities/document/model/types.ts";
 import type {
   Assignment,
+  AssignmentEvent,
   Notification,
 } from "@/features/document-access/api/document-access.api.ts";
+import { listAssignmentEvents } from "@/features/document-access/api/document-access.api.ts";
 import {
   AssignDocumentModal,
+  AssignmentHistoryModal,
   AssignmentWorkflowList,
   ConformityModal,
   RejectAssignmentModal,
   WorkflowPagination,
   validateRejectionReason,
 } from "@/features/document-access/ui/AssignmentWorkflow.tsx";
+import {
+  deleteFolder as deleteLibraryFolder,
+  updateFolder as updateLibraryFolder,
+} from "@/features/document-library/api/document-library.api.ts";
 import { CreateFolderDialog } from "@/features/document-library/ui/CreateFolderDialog.tsx";
 import {
   MoveDocumentModal,
@@ -53,7 +60,7 @@ import {
   X,
 } from "@/shared/components/Icon";
 import type { ChangeEvent, FormEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { env } from "@/app/config/env.ts";
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
@@ -214,6 +221,26 @@ export function DocumentSearchPage({
   const [tenantUsers, setTenantUsers] = useState<
     Awaited<ReturnType<typeof listUsers>>
   >([]);
+  const [historyModal, setHistoryModal] = useState<{
+    assignment: Assignment | null;
+    events: AssignmentEvent[];
+    loading: boolean;
+    error: string;
+  }>({ assignment: null, events: [], loading: false, error: "" });
+  const usersById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of tenantUsers) {
+      const fullName = `${u.firstName || ""} ${u.lastName || ""}`.trim();
+      map.set(String(u.id), fullName || `@${u.username}`);
+    }
+    if (currentUser?.id) {
+      map.set(
+        String(currentUser.id),
+        currentUser.displayName || currentUser.username,
+      );
+    }
+    return map;
+  }, [tenantUsers, currentUser]);
   const assigned = useWorkflowList(documentAccessClient, listAssignedToMe);
   const managed = useWorkflowList(documentAccessClient, listManagedByMe);
   const notificationList = useWorkflowList(
@@ -368,19 +395,32 @@ export function DocumentSearchPage({
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
+    const maxUploadBytes = 20 * 1024 * 1024;
+    if (file.size > maxUploadBytes) {
+      setActionError(
+        `«${file.name}» supera el límite máximo permitido de 20 MiB.`,
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setUploadStatus(
       isConvertibleOfficeOrPdfFile(file)
         ? `Convirtiendo e indexando «${file.name}» localmente…`
         : `Procesando e indexando «${file.name}»…`,
     );
     try {
-      await runDocumentUpload({
+      const uploaded = await runDocumentUpload({
         transfers,
         file,
         upload: () => uploadDocument(documentClient, { file }),
         poll: (id) => waitForDocumentProcessed(documentClient, id),
         isProcessed: isDocumentProcessed,
       });
+      if (library.selectedFolder?.folderId && uploaded?.documentId) {
+        await library
+          .moveDocument(uploaded, library.selectedFolder.folderId)
+          .catch(() => {});
+      }
       await Promise.all([
         search.runSearch(),
         library.refreshLibrary(),
@@ -395,6 +435,83 @@ export function DocumentSearchPage({
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
+
+  async function openAssignmentHistory(assignment: Assignment) {
+    setHistoryModal({
+      assignment,
+      events: [],
+      loading: true,
+      error: "",
+    });
+    try {
+      const page = await listAssignmentEvents(
+        documentAccessClient,
+        assignment.assignmentId,
+      );
+      setHistoryModal({
+        assignment,
+        events: page.items,
+        loading: false,
+        error: "",
+      });
+    } catch (caught) {
+      setHistoryModal({
+        assignment,
+        events: [],
+        loading: false,
+        error: toError(caught).message || "No se pudo cargar el historial.",
+      });
+    }
+  }
+
+  async function handleRenameSelectedFolder() {
+    if (!library.selectedFolder) return;
+    const nextName = window.prompt(
+      "Nuevo nombre para la carpeta:",
+      library.selectedFolder.name,
+    );
+    if (
+      !nextName ||
+      !nextName.trim() ||
+      nextName.trim() === library.selectedFolder.name
+    ) {
+      return;
+    }
+    setActionError("");
+    try {
+      await updateLibraryFolder(
+        documentLibraryClient,
+        library.selectedFolder.folderId,
+        { name: nextName.trim() },
+      );
+      await library.refreshLibrary();
+    } catch (caught) {
+      setActionError(
+        toError(caught).message || "No se pudo renombrar la carpeta.",
+      );
+    }
+  }
+
+  async function handleDeleteSelectedFolder() {
+    if (!library.selectedFolder) return;
+    const confirmed = window.confirm(
+      `¿Eliminar la carpeta «${library.selectedFolder.name}»? Los documentos conservarán su acceso en la biblioteca.`,
+    );
+    if (!confirmed) return;
+    setActionError("");
+    try {
+      await deleteLibraryFolder(
+        documentLibraryClient,
+        library.selectedFolder.folderId,
+      );
+      library.closeFolder();
+      await library.refreshLibrary();
+    } catch (caught) {
+      setActionError(
+        toError(caught).message || "No se pudo eliminar la carpeta.",
+      );
+    }
+  }
 
   async function sendToChat(document: DocumentItem) {
     if (!activeConversation?.id) return;
@@ -1097,6 +1214,46 @@ export function DocumentSearchPage({
                     <option value="ALL">Todas las vigencias</option>
                   </select>
                 </label>
+                <label className="documents-lifecycle-filter">
+                  <span className="sr-only">Filtrar por tipo de archivo</span>
+                  <select
+                    aria-label="Filtrar por tipo de archivo"
+                    className="documents-lifecycle-select"
+                    value={search.mimeType}
+                    onChange={(event) =>
+                      void search.setMimeType(event.target.value)
+                    }
+                  >
+                    <option value="">Todos los formatos</option>
+                    <option value="application/pdf">PDF</option>
+                    <option value="application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+                      Word (DOCX)
+                    </option>
+                    <option value="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                      Excel (XLSX)
+                    </option>
+                    <option value="application/vnd.openxmlformats-officedocument.presentationml.presentation">
+                      PowerPoint (PPTX)
+                    </option>
+                    <option value="text/markdown">Markdown</option>
+                    <option value="text/plain">Texto plano</option>
+                  </select>
+                </label>
+                <label className="documents-lifecycle-filter">
+                  <span className="sr-only">Filtrar por origen</span>
+                  <select
+                    aria-label="Filtrar por origen"
+                    className="documents-lifecycle-select"
+                    value={search.source}
+                    onChange={(event) =>
+                      void search.setSource(event.target.value)
+                    }
+                  >
+                    <option value="">Todos los orígenes</option>
+                    <option value="upload">Carga directa</option>
+                    <option value="google_drive">Google Drive</option>
+                  </select>
+                </label>
                 <label className="documents-sort-filter">
                   <span className="sr-only">Ordenar documentos</span>
                   <select
@@ -1204,12 +1361,40 @@ export function DocumentSearchPage({
                   <div>
                     <strong>{library.selectedFolder?.name}</strong>
                     <span>
-                      {library.folderDocuments.length} documentos cargados
+                      {library.folderDocuments.length}{" "}
+                      {library.folderDocuments.length === 1
+                        ? "documento cargado"
+                        : "documentos cargados"}
                     </span>
                   </div>
-                  <button type="button" onClick={library.closeFolder}>
-                    <X size={15} /> Cerrar carpeta
-                  </button>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    {(canUploadDocuments || canManageDocuments) && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleRenameSelectedFolder()}
+                        >
+                          Renombrar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSelectedFolder()}
+                        >
+                          Eliminar carpeta
+                        </button>
+                      </>
+                    )}
+                    <button type="button" onClick={library.closeFolder}>
+                      <X size={15} /> Cerrar carpeta
+                    </button>
+                  </div>
                 </div>
               )}
             </section>
@@ -1223,21 +1408,49 @@ export function DocumentSearchPage({
 
           {/* Contenedor de Vista de Documentos */}
           {(isAssignmentsView || isManagedView) && (
-            <AssignmentWorkflowList
-              assignments={
-                isAssignmentsView ? assignedDocuments : managedDocuments
-              }
-              pagination={isAssignmentsView ? assigned : managed}
-              mode={isAssignmentsView ? "assigned" : "managed"}
-              onAction={updateAssignment}
-              onDownload={(assignment) =>
-                downloadSelectedDocument({
-                  documentId: assignment.documentId,
-                  filename: `documento-${assignment.documentId}`,
-                  status: "PROCESSED",
-                })
-              }
-            />
+            <>
+              <AssignmentWorkflowList
+                assignments={
+                  isAssignmentsView ? assignedDocuments : managedDocuments
+                }
+                pagination={isAssignmentsView ? assigned : managed}
+                mode={isAssignmentsView ? "assigned" : "managed"}
+                usersById={usersById}
+                onAction={updateAssignment}
+                onPreview={(assignment) =>
+                  previewDocument({
+                    documentId: assignment.documentId,
+                    filename: assignment.filename || "Documento asignado",
+                    status: "PROCESSED",
+                  })
+                }
+                onViewHistory={(assignment) =>
+                  void openAssignmentHistory(assignment)
+                }
+                onDownload={(assignment) =>
+                  downloadSelectedDocument({
+                    documentId: assignment.documentId,
+                    filename: assignment.filename || "documento",
+                    status: "PROCESSED",
+                  })
+                }
+              />
+              <AssignmentHistoryModal
+                assignment={historyModal.assignment}
+                events={historyModal.events}
+                loading={historyModal.loading}
+                error={historyModal.error}
+                usersById={usersById}
+                onClose={() =>
+                  setHistoryModal({
+                    assignment: null,
+                    events: [],
+                    loading: false,
+                    error: "",
+                  })
+                }
+              />
+            </>
           )}
 
           {isNotificationsView && (
@@ -1424,12 +1637,22 @@ export function DocumentSearchPage({
                       </div>
                     )}
                 </div>
-                {documentPageKey && (
+                {documentPageKey ? (
                   <LibraryPagination
                     page={library.pages[documentPageKey]}
                     onLoadMore={() => library.loadMore(documentPageKey)}
                   />
-                )}
+                ) : isAllDocumentsView ? (
+                  <LibraryPagination
+                    page={{
+                      items: search.documents,
+                      hasMore: search.hasMore,
+                      loading: search.isLoading,
+                      error: search.error,
+                    }}
+                    onLoadMore={() => void search.loadMore()}
+                  />
+                ) : null}
               </section>
             )}
         </section>

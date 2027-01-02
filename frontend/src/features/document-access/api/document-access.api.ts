@@ -12,6 +12,7 @@ export type Notification = ReturnType<typeof normalizeNotification>;
 interface AssignmentDto {
   assignment_id?: string;
   document_id?: string;
+  filename?: string | null;
   tenant_id?: string;
   assigned_to_user_id?: string;
   assigned_by_user_id?: string;
@@ -234,8 +235,79 @@ export function listManagedByMe(apiClient: MaybeClient, offset: number = 0) {
   return listPage(apiClient, "managed-by-me", offset, normalizeAssignment);
 }
 
-export function listNotifications(apiClient: MaybeClient, offset: number = 0) {
-  return listPage(apiClient, "notifications", offset, normalizeNotification);
+export async function listNotifications(
+  apiClient: MaybeClient,
+  offset: number = 0,
+) {
+  const payload = await requireClient(apiClient)<{
+    items: NotificationDto[];
+    has_more: boolean;
+    offset: number;
+    unread_count?: number;
+  }>(`/api/v1/documents/notifications?limit=50&offset=${offset}`, {
+    method: "GET",
+  });
+  return {
+    items: payload.items.map(normalizeNotification),
+    hasMore: payload.has_more,
+    nextOffset: payload.offset + payload.items.length,
+    ...(typeof payload.unread_count === "number"
+      ? { unreadCount: payload.unread_count }
+      : {}),
+  };
+}
+
+export function markAllNotificationsRead(apiClient: MaybeClient) {
+  return requireClient(apiClient)<{ updated: number }>(
+    "/api/v1/documents/notifications/read-all",
+    { method: "POST" },
+  );
+}
+
+export interface AssignmentEvent {
+  eventId: string;
+  assignmentId: string;
+  actorUserId: string;
+  action: string;
+  reason: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export async function listAssignmentEvents(
+  apiClient: MaybeClient,
+  assignmentId: string,
+  offset: number = 0,
+) {
+  const payload = await requireClient(apiClient)<{
+    items: Array<{
+      event_id?: string;
+      assignment_id?: string;
+      actor_user_id?: string;
+      action?: string;
+      reason?: string | null;
+      metadata?: Record<string, unknown>;
+      created_at?: string;
+    }>;
+    has_more: boolean;
+    offset: number;
+  }>(
+    `/api/v1/documents/assignments/${encodeURIComponent(assignmentId)}/events?limit=50&offset=${offset}`,
+    { method: "GET" },
+  );
+  return {
+    items: (payload.items || []).map((ev): AssignmentEvent => ({
+      eventId: ev.event_id || "",
+      assignmentId: ev.assignment_id || "",
+      actorUserId: String(ev.actor_user_id || ""),
+      action: ev.action || "",
+      reason: ev.reason || "",
+      metadata: ev.metadata || {},
+      createdAt: ev.created_at || "",
+    })),
+    hasMore: payload.has_more,
+    nextOffset: payload.offset + (payload.items?.length || 0),
+  };
 }
 
 async function listPage<T, R>(
@@ -345,6 +417,7 @@ function normalizeAssignment(assignment: AssignmentDto = {}) {
   return {
     assignmentId: assignment.assignment_id || "",
     documentId: assignment.document_id || "",
+    filename: assignment.filename || "",
     tenantId: assignment.tenant_id || "",
     assignedToUserId: String(assignment.assigned_to_user_id || ""),
     assignedByUserId: String(assignment.assigned_by_user_id || ""),

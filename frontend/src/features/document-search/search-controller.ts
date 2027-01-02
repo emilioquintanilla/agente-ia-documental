@@ -9,6 +9,10 @@ import { searchDocuments } from "./api/document-search.api.ts";
 export function createSearchController(apiClient: MaybeClient) {
   let active = true,
     version = 0;
+  let lastFilters: SearchFilters = {
+    status: "PROCESSED",
+    lifecycleStatus: "ACTIVE",
+  };
   let state: {
     documents: DocumentItem[];
     total: number;
@@ -24,15 +28,43 @@ export function createSearchController(apiClient: MaybeClient) {
   async function runSearch(filters: SearchFilters = {}) {
     if (!active || !apiClient) return;
     const request = ++version;
+    lastFilters = { ...filters, offset: 0 };
     emit({ documents: [], total: 0, error: "", isLoading: true });
     try {
-      const response = await searchDocuments(apiClient, filters);
+      const response = await searchDocuments(apiClient, lastFilters);
       if (active && request === version)
         emit({
           documents: response.items,
           total: response.total,
           isLoading: false,
         });
+    } catch (caughtError) {
+      const error = toError(caughtError);
+      if (active && request === version)
+        emit({ error: error.message, isLoading: false });
+    }
+  }
+  async function loadMore() {
+    if (!active || !apiClient || state.isLoading) return;
+    if (state.documents.length >= state.total) return;
+    const request = ++version;
+    emit({ error: "", isLoading: true });
+    try {
+      const response = await searchDocuments(apiClient, {
+        ...lastFilters,
+        offset: state.documents.length,
+      });
+      if (active && request === version) {
+        const seen = new Set(state.documents.map((doc) => doc.documentId));
+        const appended = response.items.filter(
+          (doc) => !seen.has(doc.documentId),
+        );
+        emit({
+          documents: [...state.documents, ...appended],
+          total: response.total,
+          isLoading: false,
+        });
+      }
     } catch (caughtError) {
       const error = toError(caughtError);
       if (active && request === version)
@@ -46,6 +78,7 @@ export function createSearchController(apiClient: MaybeClient) {
     },
     getSnapshot: () => state,
     runSearch,
+    loadMore,
     start: () => {
       active = true;
       return runSearch({ status: "PROCESSED", lifecycleStatus: "ACTIVE" });

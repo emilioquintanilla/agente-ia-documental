@@ -153,6 +153,28 @@ export function createFolder(
   ).then(normalizeFolder);
 }
 
+export function updateFolder(
+  apiClient: MaybeClient,
+  folderId: string,
+  payload: { name?: string; metadata?: Record<string, unknown> },
+) {
+  return requireClient(apiClient)<Parameters<typeof normalizeFolder>[0]>(
+    `/api/v1/folders/${encodeURIComponent(folderId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  ).then(normalizeFolder);
+}
+
+export function deleteFolder(apiClient: MaybeClient, folderId: string) {
+  return requireClient(apiClient)<{ deleted: boolean }>(
+    `/api/v1/folders/${encodeURIComponent(folderId)}`,
+    { method: "DELETE" },
+  );
+}
+
 export function listFolderDocuments(
   apiClient: MaybeClient,
   folderId: string,
