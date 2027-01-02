@@ -28,7 +28,7 @@ def require_authenticated_user(
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication token required.",
+            detail="Se requiere iniciar sesión para consultar el chat.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -44,14 +44,14 @@ def require_authenticated_user(
     except (InvalidTokenError, OSError, TypeError, OverflowError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token.",
+            detail="Tu sesión no es válida o ha expirado.",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
     if payload.get("token_type") != "access":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Access token required.",
+            detail="Se requiere un token de acceso válido.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

@@ -28,6 +28,8 @@ interface ComposerProps {
   isStarterState?: boolean;
   disclaimer?: string;
   onDictate: (transcript: string) => void;
+  canAttach?: boolean;
+  onStop?: () => void;
 }
 
 export function ChatComposer({
@@ -45,6 +47,8 @@ export function ChatComposer({
   isStarterState = false,
   disclaimer,
   onDictate,
+  canAttach = true,
+  onStop,
 }: ComposerProps) {
   const dictation = useDictation(onDictate);
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -87,16 +91,18 @@ export function ChatComposer({
         </div>
       )}
       <div className="composer-box">
-        <button
-          className="attach-button"
-          type="button"
-          onClick={onOpenFilePicker}
-          disabled={isBusy}
-          aria-label="Adjuntar documento"
-          title={`Adjuntar documento (${SUPPORTED_DOCUMENT_FORMATS_LABEL})`}
-        >
-          <Plus size={20} />
-        </button>
+        {canAttach && (
+          <button
+            className="attach-button"
+            type="button"
+            onClick={onOpenFilePicker}
+            disabled={isBusy}
+            aria-label="Adjuntar documento"
+            title={`Adjuntar documento (${SUPPORTED_DOCUMENT_FORMATS_LABEL})`}
+          >
+            <Plus size={20} />
+          </button>
+        )}
         <textarea
           aria-label="Pregunta documental"
           aria-describedby="composer-help"
@@ -123,15 +129,27 @@ export function ChatComposer({
             {dictation.listening ? <Square size={17} /> : <Mic size={19} />}
           </button>
         )}
-        <button
-          className="send-button"
-          type="button"
-          onClick={onSubmit}
-          disabled={isBusy || !question.trim()}
-          aria-label="Enviar pregunta"
-        >
-          <Send size={18} />
-        </button>
+        {isBusy && onStop ? (
+          <button
+            className="send-button"
+            type="button"
+            onClick={onStop}
+            aria-label="Detener respuesta"
+            title="Detener generación"
+          >
+            <Square size={16} />
+          </button>
+        ) : (
+          <button
+            className="send-button"
+            type="button"
+            onClick={onSubmit}
+            disabled={isBusy || !question.trim()}
+            aria-label="Enviar pregunta"
+          >
+            <Send size={18} />
+          </button>
+        )}
       </div>
       <p className="composer-help" id="composer-help">
         {disclaimer

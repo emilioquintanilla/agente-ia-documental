@@ -31,7 +31,7 @@ def create_conversation(payload: ConversationCreateRequest, use_case: ManageConv
 def get_conversation(conversation_id: str, use_case: ManageConversations = Depends(get_conversation_use_case)):
     conversation = use_case.get(conversation_id)
     if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+        raise HTTPException(status_code=404, detail="Conversación no encontrada.")
     return _conversation_response(conversation)
 
 
@@ -39,7 +39,7 @@ def get_conversation(conversation_id: str, use_case: ManageConversations = Depen
 def update_conversation(conversation_id: str, payload: ConversationUpdateRequest, use_case: ManageConversations = Depends(get_conversation_use_case)):
     conversation = use_case.update(conversation_id, payload)
     if conversation is None:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+        raise HTTPException(status_code=404, detail="Conversación no encontrada.")
     return _conversation_response(conversation)
 
 
@@ -62,7 +62,7 @@ def list_messages(
 def add_message(conversation_id: str, payload: MessageCreateRequest, use_case: ManageConversations = Depends(get_conversation_use_case)):
     message = use_case.add_message(conversation_id, payload)
     if message is None:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+        raise HTTPException(status_code=404, detail="Conversación no encontrada.")
     return _message_response(message)
 
 
@@ -74,11 +74,11 @@ def list_documents(conversation_id: str, use_case: ManageConversations = Depends
 @router.post(
     "/conversations/{conversation_id}/documents/{document_id}",
     response_model=DeleteResponse,
-    responses={404: {"description": "Conversation or document not found."}},
+    responses={404: {"description": "Conversación o documento no encontrado."}},
 )
 def add_document(conversation_id: str, document_id: str, use_case: ManageConversations = Depends(get_conversation_use_case)):
     if not use_case.add_document(conversation_id, document_id):
-        raise HTTPException(status_code=404, detail="Conversation or document not found.")
+        raise HTTPException(status_code=404, detail="Conversación o documento no encontrado.")
     return DeleteResponse(deleted=True)
 
 

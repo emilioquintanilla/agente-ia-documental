@@ -142,7 +142,7 @@ export const PERMISSION_CATEGORIES: readonly PermissionCategory[] = [
   {
     id: "integrations",
     label: "Integraciones",
-    permissions: ["use_google_drive", "use_sharepoint"],
+    permissions: ["use_google_drive"],
   },
   {
     id: "governance",
@@ -208,7 +208,6 @@ export const ROLE_TEMPLATES: readonly RoleTemplatePreset[] = [
       "sign_documents",
       "use_chat",
       "use_google_drive",
-      "use_sharepoint",
       "manage_users",
       "manage_areas",
       "manage_groups",

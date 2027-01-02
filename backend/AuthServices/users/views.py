@@ -186,7 +186,45 @@ class TenantViewSet(AuditedModelViewSet):
         return Tenant.objects.all().order_by("name")
 
     def perform_create(self, serializer):
-        serializer.save(created_by_user_id=str(self.request.user.id))
+        tenant = serializer.save(created_by_user_id=str(self.request.user.id))
+        _record_admin_audit(
+            self.request,
+            action="tenant_created",
+            resource_type="tenant",
+            resource_id=tenant.tenant_id,
+            tenant_id=tenant.tenant_id,
+            target_user_id=None,
+            metadata={"name": tenant.name},
+        )
+
+    def perform_update(self, serializer):
+        previous_status = serializer.instance.status
+        tenant = serializer.save()
+        _record_admin_audit(
+            self.request,
+            action="tenant_status_changed" if tenant.status != previous_status else "tenant_updated",
+            resource_type="tenant",
+            resource_id=tenant.tenant_id,
+            tenant_id=tenant.tenant_id,
+            target_user_id=None,
+            metadata={"name": tenant.name, "status": tenant.status, "previous_status": previous_status},
+        )
+
+    def perform_destroy(self, instance):
+        from .models import AuditLog
+
+        if Tenant.objects.count() <= 1:
+            raise serializers.ValidationError("No se puede eliminar la única organización registrada.")
+        if TenantMembership.objects.filter(tenant=instance, user_id=str(self.request.user.pk), status="ACTIVE").exists():
+            raise serializers.ValidationError("No puedes eliminar la organización donde tienes sesión activa.")
+        if self.request.query_params.get("safe") == "1" and (
+            TenantMembership.objects.filter(tenant=instance).exists()
+            or AuditLog.objects.filter(tenant_id=instance.tenant_id).exists()
+        ):
+            raise serializers.ValidationError(
+                "Solo se pueden eliminar organizaciones de prueba sin usuarios ni auditoría. Usa Inhabilitar para suspenderla."
+            )
+        super().perform_destroy(instance)
 
 
 @extend_schema(tags=['Areas'])
@@ -207,14 +245,58 @@ class TenantAreaViewSet(AuditedModelViewSet):
     def perform_create(self, serializer):
         tenant_id = serializer.validated_data["tenant"].tenant_id
         if not self.request.user.is_superuser and tenant_id not in tenant_admin_ids(self.request.user):
-            raise serializers.ValidationError("No tienes permisos para crear areas en esta empresa.")
-        serializer.save()
+            raise serializers.ValidationError("No tienes permisos para crear áreas en esta organización.")
+        area = serializer.save()
+        _record_admin_audit(
+            self.request,
+            action="tenant_area_created",
+            resource_type="tenant_area",
+            resource_id=area.area_id,
+            tenant_id=area.tenant_id,
+            target_user_id=None,
+            metadata={"name": area.name},
+        )
 
+    def perform_update(self, serializer):
+        prev_active = serializer.instance.is_active
+        area = serializer.save()
+        _record_admin_audit(
+            self.request,
+            action="tenant_area_status_changed" if area.is_active != prev_active else "tenant_area_updated",
+            resource_type="tenant_area",
+            resource_id=area.area_id,
+            tenant_id=area.tenant_id,
+            target_user_id=None,
+            metadata={"name": area.name, "is_active": area.is_active},
+        )
 
     def perform_destroy(self, instance):
-        if not self.request.user.is_superuser:
-            raise PermissionDenied("Eliminar un área requiere revisar sus referencias documentales.")
+        if (
+            not self.request.user.is_superuser
+            and TenantArea.objects.filter(parent_area=instance).exclude(tenant_id=instance.tenant_id).exists()
+        ):
+            raise PermissionDenied("No se puede eliminar un área referenciada por otra organización.")
+        if TenantArea.objects.filter(parent_area=instance, tenant_id=instance.tenant_id).exists():
+            raise serializers.ValidationError(
+                "No se puede eliminar un área que tiene subáreas dependientes. Reubícalas primero o inhabilita el área."
+            )
+        if TenantMembership.objects.filter(area=instance).exists():
+            raise serializers.ValidationError(
+                "No se puede eliminar un área con usuarios asignados. Reasigna los usuarios o inhabilita el área."
+            )
+        tenant_id = instance.tenant_id
+        area_id = instance.area_id
+        name = instance.name
         super().perform_destroy(instance)
+        _record_admin_audit(
+            self.request,
+            action="tenant_area_deleted",
+            resource_type="tenant_area",
+            resource_id=area_id,
+            tenant_id=tenant_id,
+            target_user_id=None,
+            metadata={"name": name},
+        )
 
 
 def _record_admin_audit(
@@ -585,6 +667,53 @@ class TenantMembershipViewSet(AuditedModelViewSet):
         TenantUserGroup.objects.filter(tenant_id=membership.tenant_id, user_id=membership.user_id).delete()
         super().perform_destroy(membership)
 
+    @action(detail=True, methods=["delete"], url_path="safe-delete")
+    @method_decorator(never_cache)
+    @transaction.atomic
+    def safe_delete(self, request, pk=None):
+        from .models import AuditLog
+
+        membership = self.get_object()
+        try:
+            target_user = User.objects.select_for_update().get(pk=int(membership.user_id))
+        except (ValueError, User.DoesNotExist):
+            raise serializers.ValidationError("Cuenta de usuario no encontrada.")
+
+        if str(target_user.pk) == str(request.user.pk):
+            raise serializers.ValidationError("No puedes eliminar tu propia cuenta.")
+        if target_user.is_superuser and not request.user.is_superuser:
+            raise PermissionDenied("Solo un superadministrador puede gestionar cuentas globales.")
+        if membership.role == "TENANT_ADMIN":
+            other_admins = TenantMembership.objects.filter(
+                tenant_id=membership.tenant_id, role="TENANT_ADMIN", status="ACTIVE"
+            ).exclude(pk=membership.pk).exists()
+            if not other_admins:
+                raise serializers.ValidationError("No se puede eliminar al último administrador activo de la organización.")
+        if target_user.last_login is not None or AuditLog.objects.filter(actor_user_id=str(target_user.pk)).exists():
+            raise serializers.ValidationError(
+                "Esta cuenta tiene actividad o historial registrado y no puede eliminarse. Usa «Inhabilitar cuenta» para revocar su acceso."
+            )
+
+        tenant_id = membership.tenant_id
+        username = target_user.username
+        target_pk = target_user.pk
+        TenantUserGroup.objects.filter(tenant_id=tenant_id, user_id=str(target_pk)).delete()
+        membership.delete()
+        has_other_memberships = TenantMembership.objects.filter(user_id=str(target_pk)).exists()
+        if not has_other_memberships and not target_user.is_superuser:
+            target_user.delete()
+
+        _record_admin_audit(
+            request,
+            action="tenant_user_deleted",
+            resource_type="user",
+            resource_id=str(target_pk),
+            tenant_id=tenant_id,
+            target_user_id=target_pk,
+            metadata={"username": username, "deleted_user_account": not has_other_memberships},
+        )
+        return Response({"deleted": True}, status=status.HTTP_200_OK)
+
 
 @extend_schema(tags=['Grupos Tenant'])
 @relation_conflict_schema(TenantGroupSerializer)
@@ -601,8 +730,30 @@ class TenantGroupViewSet(AuditedModelViewSet):
     def perform_create(self, serializer):
         tenant_id = serializer.validated_data["tenant"].tenant_id
         if not self.request.user.is_superuser and tenant_id not in tenant_admin_ids(self.request.user):
-            raise serializers.ValidationError("No tienes permisos para crear grupos en esta empresa.")
-        serializer.save()
+            raise serializers.ValidationError("No tienes permisos para crear grupos en esta organización.")
+        group = serializer.save()
+        _record_admin_audit(
+            self.request,
+            action="tenant_group_created",
+            resource_type="tenant_group",
+            resource_id=group.group_id,
+            tenant_id=group.tenant_id,
+            target_user_id=None,
+            metadata={"name": group.name},
+        )
+
+    def perform_update(self, serializer):
+        prev_active = serializer.instance.is_active
+        group = serializer.save()
+        _record_admin_audit(
+            self.request,
+            action="tenant_group_status_changed" if group.is_active != prev_active else "tenant_group_updated",
+            resource_type="tenant_group",
+            resource_id=group.group_id,
+            tenant_id=group.tenant_id,
+            target_user_id=None,
+            metadata={"name": group.name, "is_active": group.is_active},
+        )
 
     @transaction.atomic
     def perform_destroy(self, instance):
@@ -613,7 +764,20 @@ class TenantGroupViewSet(AuditedModelViewSet):
             group=instance
         ).exclude(tenant=instance.tenant_id).exists():
             raise PermissionDenied("El grupo tiene asignaciones de otra empresa que requieren revisión global.")
+        tenant_id = instance.tenant_id
+        group_id = instance.group_id
+        name = instance.name
+        affected = TenantUserGroup.objects.filter(group=instance, tenant_id=tenant_id).count()
         super().perform_destroy(instance)
+        _record_admin_audit(
+            self.request,
+            action="tenant_group_deleted",
+            resource_type="tenant_group",
+            resource_id=group_id,
+            tenant_id=tenant_id,
+            target_user_id=None,
+            metadata={"name": name, "affected_members": affected},
+        )
 
 
 @extend_schema(tags=['Usuarios en grupos tenant'])

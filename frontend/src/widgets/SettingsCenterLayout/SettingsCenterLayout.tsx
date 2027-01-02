@@ -113,6 +113,9 @@ export function SettingsCenterLayout({
     activeSection === "ai";
 
   const hasAccessToSection = useMemo(() => {
+    if (activeSection === "connectors") {
+      return capabilities.canUseIntegrations;
+    }
     if (!isAdminOnlySection) return true;
     if (!capabilities.showAdminSection) return false;
     if (activeSection === "ai") return capabilities.canManageAiSettings;
@@ -300,7 +303,7 @@ export function SettingsCenterLayout({
             route: appRoutes.settingsWorkspace,
             label: "Personalización del espacio",
             keywords:
-              "branding nombre subtitulo aviso legal prompts sugerencias",
+              "branding nombre subtitulo aviso confidencialidad prompts sugerencias",
             icon: Sliders,
             adminOnly: true,
           },

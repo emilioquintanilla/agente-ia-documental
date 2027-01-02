@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 const identity = { id: 123, username: "synthetic", email: "identity@example.com", display_name: "Persona sintética",
-  active_tenant_id: "tenant-one", active_role: "USER", active_permissions: ["use_chat"],
+  active_tenant_id: "tenant-one", active_role: "USER", active_permissions: ["use_chat", "download_documents"],
   tenant_memberships: [{ tenant_id: "tenant-one", tenant_name: "Tenant sintético", role: "USER", groups: [] }] };
 const access = (id) => `synthetic.${Buffer.from(JSON.stringify({ ...identity, jti: id })).toString("base64url")}.synthetic`;
 const row = (id, status = "COMPLETED") => ({ export_id: id, title: "Documento " + id, filename: `${id}.pdf`,
@@ -14,7 +14,7 @@ async function prepare(page, respond) {
       .map((key) => [`VITE_${key}_BASE_URL`, `${location.origin}/test-api`]));
     localStorage.setItem("blandskron.auth", JSON.stringify({ access: token, refresh: "synthetic-refresh", username: "synthetic",
       user: { id: user.id, username: user.username, displayName: user.display_name, activeTenantId: "tenant-one",
-        activeTenantRole: "USER", permissions: ["use_chat"], tenantMemberships: user.tenant_memberships } }));
+        activeTenantRole: "USER", permissions: ["use_chat", "download_documents"], tenantMemberships: user.tenant_memberships } }));
   }, { token: access("first"), user: identity });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -23,6 +23,7 @@ async function prepare(page, respond) {
     const json = (body, status = 200) => route.fulfill({ status, json: body });
     if (path.endsWith("/api/users/me/")) return json(identity);
     if (path.endsWith("/api/users/token/refresh/")) return json({ access: access("renewed") });
+    if (path.endsWith("/api/users/workspace-branding/")) return json({ branding: {} });
     if (path.endsWith("/api/v1/profile")) return json({ user_id: "123", profile_id: null, version: 0, additional_info: {} });
     if (path.endsWith("/api/v1/transfers")) return json({ items: [], limit: 50, offset: 0, has_more: false });
     if (path.endsWith("/api/v1/conversations")) return json([{ conversation_id: "remote-chat", title: "Chat sintético" }]);

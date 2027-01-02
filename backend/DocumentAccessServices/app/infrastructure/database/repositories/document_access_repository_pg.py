@@ -233,23 +233,37 @@ class DocumentAccessRepositoryPg:
             completed_at=deletion.completed_at, file_deleted=bool(deletion.file_deleted),
         )
 
+    def _attach_assignment_filenames(self, assignments: list[DocumentAssignmentModel]) -> list[DocumentAssignmentModel]:
+        doc_ids = list({str(item.document_id) for item in assignments if item.document_id})
+        if not doc_ids:
+            return assignments
+        rows = self._session.execute(
+            select(DocumentModel.document_id, DocumentModel.filename).where(DocumentModel.document_id.in_(doc_ids))
+        ).all()
+        filenames = {str(doc_id): filename for doc_id, filename in rows}
+        for item in assignments:
+            item.document_filename = filenames.get(str(item.document_id))
+        return assignments
+
     def list_assigned_to_me(self, limit: int = 50, offset: int = 0) -> list[DocumentAssignmentModel]:
-        return (
+        rows = (
             self._session.query(DocumentAssignmentModel)
             .filter(DocumentAssignmentModel.assigned_to_user_id == user_id(self._current_user))
             .order_by(DocumentAssignmentModel.created_at.desc(), DocumentAssignmentModel.assignment_id.desc())
             .limit(limit).offset(offset)
             .all()
         )
+        return self._attach_assignment_filenames(rows)
 
     def list_managed_by_me(self, limit: int = 50, offset: int = 0) -> list[DocumentAssignmentModel]:
-        return (
+        rows = (
             self._session.query(DocumentAssignmentModel)
             .filter(DocumentAssignmentModel.assigned_by_user_id == user_id(self._current_user))
             .order_by(DocumentAssignmentModel.created_at.desc(), DocumentAssignmentModel.assignment_id.desc())
             .limit(limit).offset(offset)
             .all()
         )
+        return self._attach_assignment_filenames(rows)
 
     def create_assignment(
         self,
@@ -474,6 +488,38 @@ class DocumentAccessRepositoryPg:
                 notification.status = "READ"
                 notification.read_at = datetime.now(UTC)
             return notification
+
+    def count_unread_notifications(self) -> int:
+        count = (
+            self._session.query(func.count(NotificationModel.notification_id))
+            .filter(
+                NotificationModel.recipient_user_id == user_id(self._current_user),
+                NotificationModel.status == "UNREAD",
+            )
+            .scalar()
+        )
+        return int(count or 0)
+
+    def mark_all_notifications_read(self) -> int:
+        with self._assignment_transaction():
+            if self._active_user(user_id(self._current_user)) is None:
+                return 0
+            now = datetime.now(UTC)
+            updated = (
+                self._session.query(NotificationModel)
+                .filter(
+                    NotificationModel.recipient_user_id == user_id(self._current_user),
+                    NotificationModel.status == "UNREAD",
+                )
+                .update(
+                    {
+                        NotificationModel.status: "READ",
+                        NotificationModel.read_at: now,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            return int(updated or 0)
 
     def can_download(self, document_id: str) -> bool:
         document = self._accessible_documents_query().filter(DocumentModel.document_id == document_id).first()

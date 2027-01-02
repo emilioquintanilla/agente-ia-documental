@@ -682,6 +682,34 @@ export function useConversations(
       );
   }, [enabled, syncDocumentFilename]);
 
+  const renameConversation = useCallback(
+    async (id: string, nextTitle: string) => {
+      const cleanTitle = nextTitle.trim().slice(0, 120);
+      if (!id || !cleanTitle) return;
+      setConversations((current) => {
+        const next = current.map((conversation) =>
+          conversation.id === id
+            ? { ...conversation, title: cleanTitle, updatedAt: Date.now() }
+            : conversation,
+        );
+        if (enabled && scope) {
+          saveConversations(next, scope);
+        }
+        return next;
+      });
+      if (conversationClient) {
+        try {
+          await updateRemoteConversation(conversationClient, id, {
+            title: cleanTitle,
+          });
+        } catch (caughtError) {
+          setSyncError(toError(caughtError).message);
+        }
+      }
+    },
+    [conversationClient, enabled, scope],
+  );
+
   return {
     conversations,
     activeConversation,
@@ -700,6 +728,7 @@ export function useConversations(
     setSelectedDocuments,
     syncDocumentFilename,
     createNewConversation,
+    renameConversation,
     deleteConversation,
   };
 }

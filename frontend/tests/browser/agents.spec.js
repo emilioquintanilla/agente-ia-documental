@@ -259,7 +259,9 @@ for (const theme of ["light", "dark"]) {
     await expect(
       page.getByRole("heading", { name: "Auditoría de seguridad", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("ai_settings_write")).toBeVisible();
+    await expect(
+      page.locator("table").getByText("Actualización de configuración IA"),
+    ).toBeVisible();
     const auditScan = await new AxeBuilder({ page }).analyze();
     expect(auditScan.violations).toEqual([]);
 

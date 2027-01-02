@@ -11,10 +11,33 @@ interface SourceDto {
   chunk_index?: number | null;
   rrf_score?: number | null;
 }
+export interface LifecycleWarning {
+  documentId: string;
+  filename: string;
+  lifecycleStatus: string;
+  versionNumber?: number;
+  activeDocumentId?: string | null;
+  activeFilename?: string | null;
+  activeVersionNumber?: number | null;
+  message?: string;
+}
+
+interface LifecycleWarningDto {
+  document_id?: string;
+  filename?: string;
+  lifecycle_status?: string;
+  version_number?: number;
+  active_document_id?: string | null;
+  active_filename?: string | null;
+  active_version_number?: number | null;
+  message?: string;
+}
+
 interface ChatAskResponseDto {
   answer?: string;
   sources?: SourceDto[];
   provider_status?: string;
+  lifecycle_warnings?: LifecycleWarningDto[];
 }
 export function normalizeSource(source: SourceDto = {}) {
   const page =
@@ -51,6 +74,27 @@ export function normalizeSource(source: SourceDto = {}) {
   };
 }
 
+function normalizeLifecycleWarning(
+  warning: LifecycleWarningDto = {},
+): LifecycleWarning {
+  return {
+    documentId: warning.document_id || "",
+    filename: warning.filename || "Documento",
+    lifecycleStatus: warning.lifecycle_status || "SUPERSEDED",
+    versionNumber:
+      typeof warning.version_number === "number"
+        ? warning.version_number
+        : undefined,
+    activeDocumentId: warning.active_document_id || null,
+    activeFilename: warning.active_filename || null,
+    activeVersionNumber:
+      typeof warning.active_version_number === "number"
+        ? warning.active_version_number
+        : null,
+    message: warning.message,
+  };
+}
+
 function normalizeChatAskResponse(payload: ChatAskResponseDto = {}) {
   return {
     answer: payload.answer || "",
@@ -58,6 +102,9 @@ function normalizeChatAskResponse(payload: ChatAskResponseDto = {}) {
       ? payload.sources.map(normalizeSource)
       : [],
     providerStatus: payload.provider_status || "ok",
+    lifecycleWarnings: Array.isArray(payload.lifecycle_warnings)
+      ? payload.lifecycle_warnings.map(normalizeLifecycleWarning)
+      : [],
   };
 }
 
@@ -67,13 +114,20 @@ export function askExistingDocuments(
     question,
     sessionId,
     documentIds = [],
-  }: { question: string; sessionId: string; documentIds?: string[] },
+    signal,
+  }: {
+    question: string;
+    sessionId: string;
+    documentIds?: string[];
+    signal?: AbortSignal;
+  },
 ) {
   return requireClient(apiClient)<
     Parameters<typeof normalizeChatAskResponse>[0]
   >("/api/v1/chat/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    ...(signal ? { signal } : {}),
     body: JSON.stringify({
       question,
       session_id: sessionId,

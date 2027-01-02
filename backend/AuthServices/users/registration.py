@@ -30,6 +30,13 @@ def is_google_oidc_enabled() -> bool:
     return bool((os.environ.get("GOOGLE_OIDC_CLIENT_ID") or "").strip())
 
 
+def is_self_registration_allowed() -> bool:
+    raw = os.environ.get("ALLOW_SELF_REGISTRATION")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _issue_tokens_for_user(user: User) -> dict:
     refresh = MyTokenObtainPairSerializer.get_token(user)
     profile = serialize_user_profile(user)
@@ -58,6 +65,7 @@ class SetupStatusResponseSerializer(serializers.Serializer):
     google_login_enabled = serializers.BooleanField()
     google_client_id = serializers.CharField(allow_null=True)
     smtp_configured = serializers.BooleanField()
+    allow_self_registration = serializers.BooleanField()
 
 
 class RegisterRequestSerializer(serializers.Serializer):
@@ -89,12 +97,14 @@ class SetupStatusView(APIView):
     @extend_schema(tags=["Autenticación"], responses={200: SetupStatusResponseSerializer})
     def get(self, request):
         google_client_id = (os.environ.get("GOOGLE_OIDC_CLIENT_ID") or "").strip() or None
+        needs_setup = not User.objects.exists()
         return Response(
             {
-                "needs_setup": not User.objects.exists(),
+                "needs_setup": needs_setup,
                 "google_login_enabled": bool(google_client_id),
                 "google_client_id": google_client_id,
                 "smtp_configured": is_smtp_configured(),
+                "allow_self_registration": needs_setup or is_self_registration_allowed(),
             },
             status=status.HTTP_200_OK,
         )
@@ -145,6 +155,14 @@ class RegisterView(APIView):
 
         username = requested_username or _derive_username(email)
         is_first_account = not User.objects.exists()
+        if not is_first_account and not is_self_registration_allowed():
+            return Response(
+                {
+                    "detail": "El auto-registro público está deshabilitado. Solicita una cuenta al administrador.",
+                    "code": "SELF_REGISTRATION_DISABLED",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         user = User(
             username=username,

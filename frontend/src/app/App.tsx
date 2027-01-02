@@ -144,7 +144,8 @@ function AuthenticatedApp({
     (route === appRoutes.settingsAi &&
       (!canManageAiSettings || !showAdminSection));
 
-  const deniedChat = route === appRoutes.chat && !canUseChat;
+  const deniedChat =
+    (route === appRoutes.chat || route === appRoutes.studio) && !canUseChat;
   const deniedIntegrations =
     (route === appRoutes.applications ||
       route === appRoutes.googleDriveApplication) &&

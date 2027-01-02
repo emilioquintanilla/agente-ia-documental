@@ -54,7 +54,7 @@ TENANT_ROLE_PERMISSIONS = {
 
 def tenant_membership_payload(user):
     user_group_rows = TenantUserGroup.objects.select_related("group").filter(
-        user_id=str(user.id), group__tenant_id=F("tenant_id")
+        user_id=str(user.id), group__tenant_id=F("tenant_id"), group__is_active=True
     )
     group_names_by_tenant = {}
     group_ids_by_tenant = {}
@@ -113,6 +113,8 @@ def serialize_user_profile(user):
         "first_name": user.first_name,
         "last_name": user.last_name,
         "display_name": display_name,
+        "last_login": user.last_login.isoformat() if user.last_login else None,
+        "date_joined": user.date_joined.isoformat() if user.date_joined else None,
         "is_staff": user.is_staff,
         "is_superuser": user.is_superuser,
         "is_superadmin": user.is_superuser,
@@ -146,6 +148,8 @@ class UserProfileSerializer(serializers.Serializer):
     first_name = serializers.CharField(allow_blank=True)
     last_name = serializers.CharField(allow_blank=True)
     display_name = serializers.CharField()
+    last_login = serializers.DateTimeField(allow_null=True, required=False)
+    date_joined = serializers.DateTimeField(allow_null=True, required=False)
     is_staff = serializers.BooleanField()
     is_superuser = serializers.BooleanField()
     is_superadmin = serializers.BooleanField()
@@ -407,7 +411,7 @@ class TenantAreaSerializer(TenantScopedSerializer):
 
     class Meta:
         model = TenantArea
-        fields = ("area_id", "tenant", "name", "parent_area", "metadata", "created_at", "updated_at")
+        fields = ("area_id", "tenant", "name", "parent_area", "is_active", "metadata", "created_at", "updated_at")
         read_only_fields = ("area_id", "created_at", "updated_at")
 
 
@@ -580,6 +584,7 @@ class TenantGroupPermissionSerializer(serializers.ModelSerializer):
 class TenantGroupSerializer(TenantScopedSerializer):
     permissions = serializers.ListField(child=serializers.CharField(), write_only=True, required=False)
     permission_codes = serializers.SerializerMethodField(read_only=True)
+    member_count = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = TenantGroup
@@ -589,16 +594,21 @@ class TenantGroupSerializer(TenantScopedSerializer):
             "name",
             "description",
             "is_system",
+            "is_active",
             "metadata",
             "permissions",
             "permission_codes",
+            "member_count",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("group_id", "permission_codes", "created_at", "updated_at")
+        read_only_fields = ("group_id", "permission_codes", "member_count", "created_at", "updated_at")
 
     def get_permission_codes(self, group) -> list[str]:
         return list(TenantGroupPermission.objects.filter(group=group).values_list("permission_code", flat=True))
+
+    def get_member_count(self, group) -> int:
+        return TenantUserGroup.objects.filter(group=group, tenant_id=group.tenant_id).count()
 
     @transaction.atomic
     def create(self, validated_data):

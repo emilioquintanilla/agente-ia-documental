@@ -6,12 +6,15 @@ import type { DocumentItem } from "@/entities/document/model/types.ts";
 import type { TransferJournal } from "@/features/transfers/tracked-transfer.ts";
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { toError } from "@/shared/lib/errors.ts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   createAssistantMessage,
   createUserMessage,
 } from "@/entities/message/model/message.factory";
-import { askExistingDocuments } from "@/features/chat/api/chat.api";
+import {
+  askExistingDocuments,
+  type LifecycleWarning,
+} from "@/features/chat/api/chat.api";
 import { useDocumentQuestionFlow } from "./useDocumentQuestionFlow";
 
 interface ChatOptions {
@@ -31,18 +34,18 @@ function assistantErrorMessage(
   action = "completar la solicitud",
 ) {
   const reason = error?.message ? ` ${error.message}` : "";
-  return `Lo siento, ahora no puedo ${action}.${reason} Revisa la configuracion del proveedor de IA y vuelve a intentarlo.`;
+  return `Lo siento, ahora no puedo ${action}.${reason} Inténtalo nuevamente en unos momentos.`;
 }
 
 function providerStatusMessage(status?: string): string | null {
   if (status === "not_configured") {
-    return "El proveedor de IA (Groq) no está configurado. Un administrador puede conectarlo desde Configuración IA sin reiniciar el sistema; la búsqueda y biblioteca siguen disponibles.";
+    return "El motor de respuestas de IA aún no está configurado en este espacio. Un administrador puede activarlo sin reiniciar el sistema; la búsqueda y la biblioteca siguen disponibles.";
   }
   if (status === "auth_error") {
-    return "La clave de Groq configurada fue rechazada por el proveedor. Revisa o reemplaza la credencial en Configuración IA.";
+    return "La credencial del motor de IA fue rechazada. Solicita a un administrador revisar o actualizar la configuración del servicio.";
   }
   if (status === "rate_limited") {
-    return "Groq reportó límite de tasa temporal. Espera unos segundos y vuelve a intentarlo.";
+    return "El motor de IA alcanzó su límite temporal de solicitudes. Espera unos segundos y vuelve a intentarlo.";
   }
   return null;
 }
@@ -60,6 +63,10 @@ export function useChat({
 }: ChatOptions) {
   const [question, setQuestion] = useState("");
   const [isBusy, setIsBusy] = useState(false);
+  const [lifecycleWarnings, setLifecycleWarnings] = useState<
+    LifecycleWarning[]
+  >([]);
+  const abortRef = useRef<AbortController | null>(null);
   const documentQuestionFlow = useDocumentQuestionFlow({
     documentClient,
     conversationId: activeConversation?.isDraft
@@ -93,14 +100,17 @@ export function useChat({
     sessionId: string,
     baseDocuments: DocumentItem[],
     extraDocuments: DocumentItem[] = [],
+    signal?: AbortSignal,
   ) {
     if (!sessionId) return;
     const payload = await askExistingDocuments(chatClient, {
       question: cleanQuestion,
       sessionId,
       documentIds: selectedDocumentIds(baseDocuments, extraDocuments),
+      signal,
     });
 
+    setLifecycleWarnings(payload.lifecycleWarnings || []);
     const friendly = providerStatusMessage(payload.providerStatus);
     addMessage(
       createAssistantMessage(friendly || payload.answer, payload.sources || []),
@@ -112,10 +122,17 @@ export function useChat({
     cleanQuestion: string,
     sessionId: string,
     baseDocuments: DocumentItem[],
+    signal?: AbortSignal,
   ) {
     const document = await documentQuestionFlow.uploadAndWait(selectedFile!);
     attachDocumentsToConversation([document], baseDocuments);
-    await askExisting(cleanQuestion, sessionId, baseDocuments, [document]);
+    await askExisting(
+      cleanQuestion,
+      sessionId,
+      baseDocuments,
+      [document],
+      signal,
+    );
   }
 
   async function uploadOnly() {
@@ -147,6 +164,13 @@ export function useChat({
     }
   }
 
+  function stop() {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+  }
+
   async function submit() {
     const cleanQuestion = question.trim();
     if (!cleanQuestion || isBusy) return;
@@ -155,7 +179,10 @@ export function useChat({
       ? `${cleanQuestion}\n\nAdjunto: ${selectedFile.name}`
       : cleanQuestion;
     setQuestion("");
+    setLifecycleWarnings([]);
     setIsBusy(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const target = ensurePersistedConversation
@@ -165,20 +192,66 @@ export function useChat({
       addMessage(createUserMessage(userText), target.id);
 
       if (selectedFile) {
-        await uploadAndAsk(cleanQuestion, target.id, baseDocs);
+        await uploadAndAsk(
+          cleanQuestion,
+          target.id,
+          baseDocs,
+          controller.signal,
+        );
       } else {
-        await askExisting(cleanQuestion, target.id, baseDocs);
+        await askExisting(
+          cleanQuestion,
+          target.id,
+          baseDocs,
+          [],
+          controller.signal,
+        );
       }
     } catch (caughtError) {
       const error = toError(caughtError);
-      addMessage(createAssistantMessage(assistantErrorMessage(error)));
+      if (error.name === "AbortError") {
+        addMessage(
+          createAssistantMessage("Generación detenida por el usuario."),
+        );
+      } else {
+        addMessage(createAssistantMessage(assistantErrorMessage(error)));
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setIsBusy(false);
+    }
+  }
+
+  async function regenerate(promptText: string) {
+    const cleanQuestion = promptText.trim();
+    if (!cleanQuestion || isBusy || !activeConversation?.id) return;
+    setLifecycleWarnings([]);
+    setIsBusy(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      await askExisting(
+        cleanQuestion,
+        activeConversation.id,
+        activeConversation.selectedDocuments || [],
+        [],
+        controller.signal,
+      );
+    } catch (caughtError) {
+      const error = toError(caughtError);
+      if (error.name !== "AbortError") {
+        addMessage(createAssistantMessage(assistantErrorMessage(error)));
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setIsBusy(false);
     }
   }
 
   function resetComposer() {
+    stop();
     setQuestion("");
+    setLifecycleWarnings([]);
     clearSelectedFile();
   }
 
@@ -186,7 +259,11 @@ export function useChat({
     question,
     setQuestion,
     isBusy,
+    lifecycleWarnings,
+    clearLifecycleWarnings: () => setLifecycleWarnings([]),
     submit,
+    stop,
+    regenerate,
     uploadOnly,
     resetComposer,
   };

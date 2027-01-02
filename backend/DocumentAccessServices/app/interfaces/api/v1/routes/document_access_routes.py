@@ -27,7 +27,9 @@ from app.interfaces.api.v1.schemas.document_access_schema import (
     DocumentIssueResponse,
     DocumentVersionResponse,
     DocumentVersionsResponse,
+    NotificationPage,
     NotificationResponse,
+    NotificationsReadAllResponse,
     NotificationStatus,
     Identifier,
     Page,
@@ -70,7 +72,7 @@ def managed_by_me(
     return _page(repository.list_managed_by_me(limit + 1, offset), _assignment_response, limit, offset)
 
 
-@router.get("/notifications", response_model=Page[NotificationResponse])
+@router.get("/notifications", response_model=NotificationPage)
 def list_notifications(
     status: NotificationStatus | None = None,
     limit: PageLimit = 50,
@@ -78,7 +80,15 @@ def list_notifications(
     repository: DocumentAccessRepositoryPg = Depends(get_document_access_repository),
 ):
     rows = repository.list_notifications(status=status, limit=limit + 1, offset=offset)
-    return _page(rows, _notification_response, limit, offset)
+    page = _page(rows, _notification_response, limit, offset)
+    return {**page, "unread_count": repository.count_unread_notifications()}
+
+
+@router.post("/notifications/read-all", response_model=NotificationsReadAllResponse)
+def mark_all_notifications_read(
+    repository: DocumentAccessRepositoryPg = Depends(get_document_access_repository),
+) -> NotificationsReadAllResponse:
+    return NotificationsReadAllResponse(updated=repository.mark_all_notifications_read())
 
 
 @router.post("/notifications/{notification_id}/read", response_model=NotificationResponse)
@@ -299,6 +309,7 @@ def _assignment_response(assignment) -> DocumentAssignmentResponse:
     return DocumentAssignmentResponse(
         assignment_id=str(assignment.assignment_id),
         document_id=str(assignment.document_id),
+        filename=getattr(assignment, "document_filename", None),
         tenant_id=str(assignment.tenant_id),
         assigned_to_user_id=assignment.assigned_to_user_id,
         assigned_by_user_id=assignment.assigned_by_user_id,

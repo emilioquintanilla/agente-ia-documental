@@ -89,15 +89,24 @@ class AuditLogListView(APIView):
         action_filter = (request.query_params.get("action") or "").strip()
         if action_filter:
             qs = qs.filter(action=action_filter)
+        search_filter = (request.query_params.get("search") or "").strip()
+        if search_filter:
+            qs = qs.filter(Q(action__icontains=search_filter) | Q(resource_type__icontains=search_filter))
         resource_filter = (request.query_params.get("resource_type") or "").strip()
         if resource_filter:
             qs = qs.filter(resource_type=resource_filter)
         user_filter = (request.query_params.get("user_id") or "").strip()
         if user_filter:
             qs = qs.filter(Q(actor_user_id=user_filter) | Q(target_user_id=user_filter))
+        date_from = (request.query_params.get("date_from") or "").strip()
+        if date_from:
+            qs = qs.filter(created_at__date__gte=date_from)
+        date_to = (request.query_params.get("date_to") or "").strip()
+        if date_to:
+            qs = qs.filter(created_at__date__lte=date_to)
 
         try:
-            limit = max(1, min(100, int(request.query_params.get("limit", 25))))
+            limit = max(1, min(1000, int(request.query_params.get("limit", 25))))
             offset = max(0, int(request.query_params.get("offset", 0)))
         except ValueError:
             limit, offset = 25, 0

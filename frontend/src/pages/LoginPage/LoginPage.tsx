@@ -115,13 +115,13 @@ export function LoginPage() {
           </div>
           <div className="login-product">
             <p className="login-product-slogan">
-              Turn Documents into Intelligence.
+              Convierte tus documentos en conocimiento accionable.
             </p>
             <p className="login-product-sub">
-              Organiza conocimiento, consulta con RAG híbrido y verifica cada
-              respuesta con citas trazables.
+              Organiza tu biblioteca vigente, consulta con inteligencia
+              documental y verifica cada respuesta con citas trazables.
             </p>
-            <p className="login-signature">Open Source · By BLANDSKRON</p>
+            <p className="login-signature">KronDocs · Blandskron</p>
           </div>
         </div>
 
@@ -134,85 +134,87 @@ export function LoginPage() {
             />
           )}
 
-          {mode === "register" && (
-            <form
-              className="login-card"
-              aria-busy={isAuthenticating}
-              onSubmit={handleRegisterSubmit}
-            >
-              <div className="login-heading">
-                <h1>
-                  {setupStatus?.needs_setup
-                    ? "Configuración inicial"
-                    : "Crear cuenta"}
-                </h1>
-                <p>
-                  {setupStatus?.needs_setup
-                    ? "Crea la primera cuenta para administrar tu espacio documental."
-                    : "Registra una cuenta estándar con correo y contraseña."}
-                </p>
-              </div>
-              <label>
-                Correo electrónico
-                <input
-                  type="email"
-                  required
-                  maxLength={254}
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  autoComplete="email"
-                />
-              </label>
-              <label>
-                Usuario (opcional)
-                <input
-                  type="text"
-                  maxLength={150}
-                  value={regUsername}
-                  onChange={(e) => setRegUsername(e.target.value)}
-                  autoComplete="username"
-                />
-              </label>
-              {setupStatus?.needs_setup && (
+          {mode === "register" &&
+            (setupStatus?.needs_setup ||
+              setupStatus?.allow_self_registration !== false) && (
+              <form
+                className="login-card"
+                aria-busy={isAuthenticating}
+                onSubmit={handleRegisterSubmit}
+              >
+                <div className="login-heading">
+                  <h1>
+                    {setupStatus?.needs_setup
+                      ? "Configuración inicial"
+                      : "Crear cuenta"}
+                  </h1>
+                  <p>
+                    {setupStatus?.needs_setup
+                      ? "Crea la primera cuenta para administrar tu espacio documental."
+                      : "Registra una cuenta estándar con correo y contraseña."}
+                  </p>
+                </div>
                 <label>
-                  Nombre del espacio
+                  Correo electrónico
                   <input
-                    type="text"
-                    maxLength={120}
-                    value={workspaceName}
-                    onChange={(e) => setWorkspaceName(e.target.value)}
+                    type="email"
+                    required
+                    maxLength={254}
+                    value={regEmail}
+                    onChange={(e) => setRegEmail(e.target.value)}
+                    autoComplete="email"
                   />
                 </label>
-              )}
-              <label>
-                Contraseña (mínimo 8 caracteres)
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  autoComplete="new-password"
-                />
-              </label>
-              {loginError && (
-                <div className="login-error" role="alert">
-                  {loginError}
-                </div>
-              )}
-              <Button
-                type="submit"
-                variant="primary"
-                className="login-button"
-                busy={isAuthenticating}
-              >
-                {setupStatus?.needs_setup
-                  ? "Crear cuenta administradora"
-                  : "Registrarme"}
-              </Button>
-            </form>
-          )}
+                <label>
+                  Usuario (opcional)
+                  <input
+                    type="text"
+                    maxLength={150}
+                    value={regUsername}
+                    onChange={(e) => setRegUsername(e.target.value)}
+                    autoComplete="username"
+                  />
+                </label>
+                {setupStatus?.needs_setup && (
+                  <label>
+                    Nombre del espacio
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={workspaceName}
+                      onChange={(e) => setWorkspaceName(e.target.value)}
+                    />
+                  </label>
+                )}
+                <label>
+                  Contraseña (mínimo 8 caracteres)
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={regPassword}
+                    onChange={(e) => setRegPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </label>
+                {loginError && (
+                  <div className="login-error" role="alert">
+                    {loginError}
+                  </div>
+                )}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="login-button"
+                  busy={isAuthenticating}
+                >
+                  {setupStatus?.needs_setup
+                    ? "Crear cuenta administradora"
+                    : "Registrarme"}
+                </Button>
+              </form>
+            )}
 
           {mode === "reset" && (
             <PasswordRecovery
@@ -242,18 +244,20 @@ export function LoginPage() {
                 Ya tengo cuenta
               </Button>
             )}
-            {mode !== "register" && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setResetLink(null);
-                  setMode("register");
-                }}
-              >
-                Crear cuenta
-              </Button>
-            )}
+            {mode !== "register" &&
+              (setupStatus?.needs_setup ||
+                setupStatus?.allow_self_registration !== false) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setResetLink(null);
+                    setMode("register");
+                  }}
+                >
+                  Crear cuenta
+                </Button>
+              )}
             {mode !== "reset" && (
               <Button
                 type="button"
@@ -267,12 +271,6 @@ export function LoginPage() {
               </Button>
             )}
           </div>
-
-          {setupStatus?.google_login_enabled && (
-            <p className="login-oidc-note">
-              Inicio de sesión con Google OIDC habilitado (cliente configurado).
-            </p>
-          )}
         </div>
       </div>
     </main>

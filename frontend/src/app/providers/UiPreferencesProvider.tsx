@@ -37,7 +37,8 @@ const UiPreferencesContext = createContext<UiPreferencesContextValue | null>(
 );
 
 export function UiPreferencesProvider({ children }: PropsWithChildren) {
-  const { isAuthenticated, storageScope, currentUser } = useAuthContext();
+  const { authClient, isAuthenticated, storageScope, currentUser } =
+    useAuthContext();
   const activeTenantId = currentUser?.activeTenantId || "default";
   const prefScope = isAuthenticated ? storageScope : "";
 
@@ -55,6 +56,52 @@ export function UiPreferencesProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     setBranding(readWorkspaceBranding(isAuthenticated ? activeTenantId : ""));
   }, [isAuthenticated, activeTenantId]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !authClient || !currentUser?.activeTenantId) return;
+    let active = true;
+    authClient<{ branding?: Partial<WorkspaceBranding> }>(
+      "/api/users/workspace-branding/",
+      { method: "GET" },
+    )
+      .then((response) => {
+        if (!active || !response?.branding) return;
+        const defaults = buildDefaultWorkspaceBranding();
+        const remote = response.branding;
+        const merged: WorkspaceBranding = {
+          workspaceName:
+            typeof remote.workspaceName === "string"
+              ? remote.workspaceName.trim()
+              : defaults.workspaceName,
+          workspaceSubtitle:
+            typeof remote.workspaceSubtitle === "string"
+              ? remote.workspaceSubtitle.trim()
+              : defaults.workspaceSubtitle,
+          chatDisclaimer:
+            typeof remote.chatDisclaimer === "string" &&
+            remote.chatDisclaimer.trim()
+              ? remote.chatDisclaimer.trim()
+              : defaults.chatDisclaimer,
+          quickPrompts:
+            Array.isArray(remote.quickPrompts) && remote.quickPrompts.length > 0
+              ? remote.quickPrompts
+              : defaults.quickPrompts,
+        };
+        setBranding(merged);
+        writeWorkspaceBranding(activeTenantId, merged);
+      })
+      .catch(() => {
+        // Conserva respaldo local si el endpoint no está disponible.
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    isAuthenticated,
+    authClient,
+    currentUser?.activeTenantId,
+    activeTenantId,
+  ]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -83,14 +130,34 @@ export function UiPreferencesProvider({ children }: PropsWithChildren) {
     (next: WorkspaceBranding) => {
       setBranding(next);
       writeWorkspaceBranding(activeTenantId, next);
+      if (isAuthenticated && authClient && currentUser?.activeTenantId) {
+        void authClient("/api/users/workspace-branding/", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ branding: next }),
+        }).catch(() => {});
+      }
     },
-    [activeTenantId],
+    [activeTenantId, authClient, currentUser?.activeTenantId, isAuthenticated],
   );
 
   const resetBranding = useCallback(() => {
     clearWorkspaceBranding(activeTenantId);
-    setBranding(buildDefaultWorkspaceBranding());
-  }, [activeTenantId]);
+    const defaults = buildDefaultWorkspaceBranding();
+    setBranding(defaults);
+    if (isAuthenticated && authClient && currentUser?.activeTenantId) {
+      void authClient("/api/users/workspace-branding/", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branding: {} }),
+      }).catch(() => {});
+    }
+  }, [
+    activeTenantId,
+    authClient,
+    currentUser?.activeTenantId,
+    isAuthenticated,
+  ]);
 
   const effectiveQuickPrompts = useMemo(
     () => mergeQuickPromptsWithBranding(branding),

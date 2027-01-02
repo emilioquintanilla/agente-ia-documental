@@ -1,11 +1,7 @@
 import type { Source } from "@/entities/conversation/model/types.ts";
 import { FileText, ShieldCheck } from "@/shared/components/Icon";
 
-import {
-  extractSourcePage,
-  extractSourceSection,
-  formatSourceRelevance,
-} from "./SourceExcerptModal";
+import { extractSourcePage, extractSourceSection } from "./SourceExcerptModal";
 
 export function SourceList({
   sources,
@@ -31,14 +27,9 @@ export function SourceList({
       >
         {sources.map((source, index) => {
           const isActive = activeSourceIndex === index;
-          const title =
-            source.filename ||
-            source.documentId ||
-            source.document_id ||
-            `Fuente ${index + 1}`;
+          const title = source.filename?.trim() || `Fuente ${index + 1}`;
           const page = extractSourcePage(source);
           const section = extractSourceSection(source);
-          const relevance = formatSourceRelevance(source.score);
 
           return (
             <button
@@ -65,9 +56,6 @@ export function SourceList({
                 >
                   {section}
                 </span>
-              )}
-              {relevance !== null && (
-                <strong className="source-badge-score">{relevance}</strong>
               )}
             </button>
           );

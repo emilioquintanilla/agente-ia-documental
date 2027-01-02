@@ -70,44 +70,70 @@ export function buildAuditLogsCsv(rows: AuditLogEntry[]): string {
   return [header, ...body].join("\n");
 }
 
+const RESOURCE_FILTER_OPTIONS = [
+  { value: "", label: "Todos los recursos" },
+  { value: "document", label: "Documento" },
+  { value: "document_assignment", label: "Asignación" },
+  { value: "tenant", label: "Organización" },
+  { value: "tenant_area", label: "Área" },
+  { value: "tenant_group", label: "Grupo" },
+  { value: "tenant_membership", label: "Usuario / Membresía" },
+  { value: "ai_runtime", label: "Configuración de IA" },
+  { value: "auth", label: "Autenticación" },
+];
+
 export function AuditLogsPage({ onNavigate }: PageProps) {
   const { authClient } = useAuthContext();
   const initialUserFilter = readAuditUserFilterFromLocation();
   const [items, setItems] = useState<AuditLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [actionFilter, setActionFilter] = useState("");
+  const [resourceFilter, setResourceFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [customSearch, setCustomSearch] = useState("");
   const [userFilter, setUserFilter] = useState(initialUserFilter.userId);
   const [userFilterLabel, setUserFilterLabel] = useState(
     initialUserFilter.label,
   );
-  const deferredFilter = useDeferredValue(
-    customSearch.trim() || actionFilter.trim(),
-  );
+  const [actorsById, setActorsById] = useState<Record<string, string>>({});
+  const deferredSearch = useDeferredValue(customSearch.trim());
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedRow, setSelectedRow] = useState<AuditLogEntry | null>(null);
 
   useEffect(() => {
-    if (!userFilter || userFilterLabel) return;
     let active = true;
     listUsers(authClient)
       .then((loaded) => {
         if (!active) return;
-        const found = loaded.find((u) => String(u.id) === userFilter);
-        if (found) {
-          const fullName = `${found.firstName} ${found.lastName}`.trim();
-          setUserFilterLabel(fullName || `@${found.username}`);
+        const nextMap: Record<string, string> = {};
+        for (const u of loaded) {
+          const fullName = `${u.firstName} ${u.lastName}`.trim();
+          nextMap[String(u.id)] = fullName || `@${u.username}`;
+        }
+        setActorsById(nextMap);
+        if (userFilter && !userFilterLabel && nextMap[userFilter]) {
+          setUserFilterLabel(nextMap[userFilter]);
         }
       })
       .catch(() => {
-        // Conserva respaldo legible si no se puede resolver el nombre del usuario.
+        // Conserva respaldo legible si no se puede resolver el listado de usuarios.
       });
     return () => {
       active = false;
     };
   }, [authClient, userFilter, userFilterLabel]);
+
+  const resolveActorLabel = useCallback(
+    (actorId: string | null) => {
+      if (!actorId) return "Sistema";
+      return actorsById[String(actorId)] || `Usuario #${actorId}`;
+    },
+    [actorsById],
+  );
 
   const loadLogs = useCallback(
     async (signal?: AbortSignal) => {
@@ -115,7 +141,11 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
       setError(null);
       try {
         const page = await fetchAuditLogs(authClient, {
-          action: deferredFilter || undefined,
+          action: actionFilter || undefined,
+          resourceType: resourceFilter || undefined,
+          dateFrom: dateFrom || undefined,
+          dateTo: dateTo || undefined,
+          search: deferredSearch || undefined,
           userId: userFilter || undefined,
           limit: PAGE_SIZE,
           offset,
@@ -141,7 +171,16 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
         }
       }
     },
-    [authClient, deferredFilter, userFilter, offset],
+    [
+      authClient,
+      actionFilter,
+      resourceFilter,
+      dateFrom,
+      dateTo,
+      deferredSearch,
+      userFilter,
+      offset,
+    ],
   );
 
   useEffect(() => {
@@ -157,15 +196,48 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
     onNavigate(appRoutes.auditLogs, true);
   };
 
-  const handleExportCsv = () => {
-    const csv = buildAuditLogsCsv(items);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `krondocs-auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const fullPage =
+        total > items.length
+          ? await fetchAuditLogs(authClient, {
+              action: actionFilter || undefined,
+              resourceType: resourceFilter || undefined,
+              dateFrom: dateFrom || undefined,
+              dateTo: dateTo || undefined,
+              search: deferredSearch || undefined,
+              userId: userFilter || undefined,
+              limit: Math.min(total, 1000),
+              offset: 0,
+            })
+          : { items };
+      const csv = buildAuditLogsCsv(fullPage.items);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `krondocs-auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      const csv = buildAuditLogsCsv(items);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `krondocs-auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const handleExportPdf = () => {
+    if (typeof window !== "undefined") {
+      window.print();
+    }
   };
 
   const selectedDate = selectedRow
@@ -196,7 +268,6 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
               value={actionFilter}
               onChange={(event) => {
                 setActionFilter(event.target.value);
-                setCustomSearch("");
                 setOffset(0);
               }}
               style={{
@@ -214,15 +285,12 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
               ))}
             </select>
 
-            <input
-              id="audit-action-filter"
-              type="search"
-              aria-label="Buscar por código de acción"
-              placeholder="Buscar por código…"
-              value={customSearch}
+            <select
+              id="audit-resource-select"
+              aria-label="Filtrar por tipo de recurso"
+              value={resourceFilter}
               onChange={(event) => {
-                setCustomSearch(event.target.value);
-                setActionFilter("");
+                setResourceFilter(event.target.value);
                 setOffset(0);
               }}
               style={{
@@ -231,7 +299,70 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
                 border: "1px solid var(--border)",
                 background: "var(--surface-subtle)",
                 color: "var(--foreground)",
-                minWidth: "180px",
+              }}
+            >
+              {RESOURCE_FILTER_OPTIONS.map((option) => (
+                <option key={option.value || "all"} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+
+            <input
+              id="audit-date-from"
+              type="date"
+              aria-label="Desde"
+              title="Desde"
+              value={dateFrom}
+              onChange={(event) => {
+                setDateFrom(event.target.value);
+                setOffset(0);
+              }}
+              style={{
+                padding: "6px 8px",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+                background: "var(--surface-subtle)",
+                color: "var(--foreground)",
+              }}
+            />
+
+            <input
+              id="audit-date-to"
+              type="date"
+              aria-label="Hasta"
+              title="Hasta"
+              value={dateTo}
+              onChange={(event) => {
+                setDateTo(event.target.value);
+                setOffset(0);
+              }}
+              style={{
+                padding: "6px 8px",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+                background: "var(--surface-subtle)",
+                color: "var(--foreground)",
+              }}
+            />
+
+            <input
+              id="audit-action-filter"
+              type="search"
+              aria-label="Buscar por texto de acción"
+              placeholder="Buscar acción…"
+              value={customSearch}
+              onChange={(event) => {
+                setCustomSearch(event.target.value);
+                setOffset(0);
+              }}
+              style={{
+                padding: "7px 10px",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+                background: "var(--surface-subtle)",
+                color: "var(--foreground)",
+                minWidth: "160px",
               }}
             />
 
@@ -271,11 +402,19 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
             <Button
               type="button"
               variant="secondary"
-              onClick={handleExportCsv}
-              disabled={loading || items.length === 0}
+              onClick={() => void handleExportCsv()}
+              disabled={loading || exportingCsv || items.length === 0}
             >
               <Download size={15} aria-hidden="true" />
-              Exportar CSV
+              {exportingCsv ? "Exportando…" : "Exportar CSV"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleExportPdf}
+              disabled={loading || items.length === 0}
+            >
+              Exportar PDF
             </Button>
             <Button
               type="button"
@@ -312,6 +451,7 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
                   <thead>
                     <tr>
                       <th>Fecha</th>
+                      <th>Actor</th>
                       <th>Acción</th>
                       <th>Recurso</th>
                       <th>Resumen</th>
@@ -328,26 +468,11 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
                           <td title={formattedDate.utc}>
                             {formattedDate.local}
                           </td>
+                          <td>{resolveActorLabel(row.actor_user_id)}</td>
                           <td>
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: "2px",
-                              }}
-                            >
-                              <strong>
-                                {formatAuditActionLabel(row.action)}
-                              </strong>
-                              <code
-                                style={{
-                                  fontSize: "0.74rem",
-                                  color: "var(--foreground-subtle)",
-                                }}
-                              >
-                                {row.action}
-                              </code>
-                            </div>
+                            <strong>
+                              {formatAuditActionLabel(row.action)}
+                            </strong>
                           </td>
                           <td>{formatAuditResourceLabel(row.resource_type)}</td>
                           <td>{summarizeAuditMetadata(row.metadata)}</td>
@@ -451,7 +576,7 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
               </div>
               <div className="settings-kv-item">
                 <span>Actor</span>
-                <strong>{selectedRow.actor_user_id || "Sistema"}</strong>
+                <strong>{resolveActorLabel(selectedRow.actor_user_id)}</strong>
               </div>
               <div className="settings-kv-item">
                 <span>ID de evento</span>

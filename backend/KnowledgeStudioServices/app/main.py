@@ -322,6 +322,22 @@ def cancel_job_endpoint(
     return {"job_id": job_id, "cancelled": cancelled}
 
 
+@app.post("/api/v1/studio/jobs/{job_id}/retry")
+def retry_job_endpoint(
+    job_id: str,
+    _: None = Depends(_require_enabled),
+    user: dict[str, Any] = Depends(require_studio_user),
+    repo: StudioRepositoryPg = Depends(_get_studio_repo),
+) -> dict[str, Any]:
+    retried = repo.retry_job(job_id=job_id, tenant_id=user["active_tenant_id"], owner_user_id=user["user_id"])
+    if not retried:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No se encontró un proceso fallido o cancelado para reintentar.",
+        )
+    return {"job_id": job_id, "retried": True}
+
+
 @app.get("/api/v1/studio/artifacts")
 def list_artifacts_endpoint(
     _: None = Depends(_require_enabled),
@@ -329,6 +345,10 @@ def list_artifacts_endpoint(
     repo: StudioRepositoryPg = Depends(_get_studio_repo),
 ) -> dict[str, Any]:
     return {"items": repo.list_artifacts(tenant_id=user["active_tenant_id"], owner_user_id=user["user_id"])}
+
+
+class UpdateArtifactRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
 
 
 @app.post("/api/v1/studio/artifacts", status_code=status.HTTP_201_CREATED)
@@ -381,6 +401,42 @@ def get_artifact_endpoint(
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefacto no encontrado.")
     return item
+
+
+@app.patch("/api/v1/studio/artifacts/{artifact_id}")
+def update_artifact_endpoint(
+    artifact_id: str,
+    payload: UpdateArtifactRequest,
+    _: None = Depends(_require_enabled),
+    user: dict[str, Any] = Depends(require_studio_user),
+    repo: StudioRepositoryPg = Depends(_get_studio_repo),
+) -> dict[str, Any]:
+    updated = repo.update_artifact_title(
+        artifact_id=artifact_id,
+        tenant_id=user["active_tenant_id"],
+        owner_user_id=user["user_id"],
+        title=payload.title,
+    )
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefacto no encontrado.")
+    return updated
+
+
+@app.delete("/api/v1/studio/artifacts/{artifact_id}")
+def delete_artifact_endpoint(
+    artifact_id: str,
+    _: None = Depends(_require_enabled),
+    user: dict[str, Any] = Depends(require_studio_user),
+    repo: StudioRepositoryPg = Depends(_get_studio_repo),
+) -> dict[str, Any]:
+    deleted = repo.delete_artifact(
+        artifact_id=artifact_id,
+        tenant_id=user["active_tenant_id"],
+        owner_user_id=user["user_id"],
+    )
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artefacto no encontrado.")
+    return {"artifact_id": artifact_id, "deleted": True}
 
 
 @app.get("/api/v1/studio/artifacts/{artifact_id}/versions")

@@ -5,6 +5,7 @@ export interface AuditActionOption {
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   DOCUMENT_UPLOADED: "Carga de documento",
+  DOCUMENT_DOWNLOADED: "Descarga de documento",
   DOCUMENT_DELETED: "Eliminación de documento",
   DOCUMENT_RENAMED: "Renombrado de documento",
   DOCUMENT_LIFECYCLE_UPDATED: "Cambio de vigencia",
@@ -22,14 +23,34 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   ai_settings_test: "Prueba de conexión IA",
   ai_settings_revoke: "Revocación de clave IA",
   ai_provider_switch: "Cambio de proveedor IA",
+  ai_ollama_settings_write: "Actualización de configuración Ollama local",
+  ai_ollama_pull: "Descarga de modelo Ollama local",
+  ai_ollama_test: "Prueba de conexión Ollama local",
+  patch_config: "Actualización de parámetros IA",
+  put_credentials: "Actualización de credenciales IA",
+  delete_credentials: "Revocación de credenciales IA",
+  patch_document_parser_tier: "Cambio de nivel de conversión",
   document_parser_tier_updated: "Cambio de nivel de conversión",
+  "auth.register": "Registro de cuenta",
+  "auth.initial_bootstrap_register": "Configuración inicial de administrador",
+  "auth.cookie_login": "Inicio de sesión",
+  "auth.google_login": "Inicio de sesión con Google",
   tenant_created: "Creación de organización",
+  tenant_updated: "Edición de organización",
+  tenant_status_changed: "Cambio de estado de organización",
+  tenant_deleted: "Eliminación de organización",
   tenant_area_created: "Creación de área",
+  tenant_area_updated: "Edición de área",
+  tenant_area_status_changed: "Cambio de estado de área",
+  tenant_area_deleted: "Eliminación de área",
   tenant_group_created: "Creación de grupo",
   tenant_group_updated: "Actualización de permisos de grupo",
+  tenant_group_status_changed: "Cambio de estado de grupo",
+  tenant_group_deleted: "Eliminación de grupo",
   tenant_user_provisioned: "Alta de usuario",
   tenant_user_updated: "Edición de usuario y rol",
   tenant_user_status_changed: "Cambio de estado de usuario",
+  tenant_user_deleted: "Eliminación de cuenta de prueba",
   tenant_user_groups_updated: "Actualización de grupos de usuario",
   tenant_user_password_reset: "Restablecimiento asistido de contraseña",
   tenant_user_group_assigned: "Asignación de grupo a usuario",
@@ -221,7 +242,9 @@ export function summarizeAuditMetadata(
     return `${String(metadata.previous_filename)} → ${String(metadata.new_filename)}`;
   }
   if (metadata.previous_lifecycle_status && metadata.new_lifecycle_status) {
-    return `${String(metadata.previous_lifecycle_status)} → ${String(metadata.new_lifecycle_status)}`;
+    const prevKey = String(metadata.previous_lifecycle_status);
+    const nextKey = String(metadata.new_lifecycle_status);
+    return `${AUDIT_ENUM_VALUES[prevKey] || prevKey} → ${AUDIT_ENUM_VALUES[nextKey] || nextKey}`;
   }
   if (metadata.conformity_mode) {
     const versionPart = metadata.version_number

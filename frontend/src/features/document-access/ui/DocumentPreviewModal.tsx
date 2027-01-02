@@ -1,3 +1,4 @@
+import { useUiCapabilities } from "@/app/providers/UiCapabilitiesProvider.tsx";
 import {
   formatLifecycleLabel,
   formatVersionBadge,
@@ -99,6 +100,7 @@ export function DocumentPreviewModal({
   section?: string | null;
   highlightText?: string | null;
 }) {
+  const capabilities = useUiCapabilities();
   const [activeTab, setActiveTab] = useState<ViewerTab>("original");
   const [originalPreview, setOriginalPreview] = useState<OriginalPreviewState>({
     url: null,
@@ -327,8 +329,13 @@ export function DocumentPreviewModal({
     isPdf && originalPreview.url && page && page > 0
       ? `${originalPreview.url.split("#")[0]}#page=${page}`
       : originalPreview.url;
-  const allowDownload = contentData ? contentData.allowDownload : true;
-  const canManage = allowManage !== false && Boolean(contentData?.canManage);
+  const allowDownload =
+    capabilities.canDownloadDocuments &&
+    (contentData ? contentData.allowDownload : true);
+  const canManage =
+    !capabilities.simulatingUserView &&
+    allowManage !== false &&
+    Boolean(contentData?.canManage);
   const displayedFilename =
     originalPreview.filename || contentData?.filename || document.filename;
   const { extension: lockedExtension } = splitFilenameTitle(displayedFilename);
@@ -446,7 +453,7 @@ export function DocumentPreviewModal({
     if (!document || busyAction) return;
     if (selectedLifecycle === "ACTIVE" && effectiveStatus !== "PROCESSED") {
       setActionError(
-        "Solo puedes marcar como Vigente un documento que haya terminado su procesamiento (PROCESSED).",
+        "Solo puedes marcar como Vigente un documento que haya terminado su procesamiento.",
       );
       return;
     }
@@ -873,7 +880,10 @@ export function DocumentPreviewModal({
                   {contentData ? (
                     <>
                       <span className="document-preview-pill">
-                        {contentData.chunkCount} fragmentos indexados
+                        {contentData.chunkCount}{" "}
+                        {contentData.chunkCount === 1
+                          ? "fragmento indexado"
+                          : "fragmentos indexados"}
                       </span>
                       {contentData.markdownEditedManually ? (
                         <span className="document-preview-pill accent">
@@ -1311,7 +1321,15 @@ export function DocumentPreviewModal({
                             ) : null}
                             {item.status.toUpperCase() !== "PROCESSED" ? (
                               <span className="document-preview-pill">
-                                {item.status}
+                                {(
+                                  {
+                                    PENDING: "Pendiente",
+                                    PROCESSING: "Procesando",
+                                    FAILED: "Con error",
+                                    REINDEX_REQUIRED:
+                                      "Requiere reprocesamiento",
+                                  } as Record<string, string>
+                                )[item.status.toUpperCase()] || item.status}
                               </span>
                             ) : null}
                           </div>

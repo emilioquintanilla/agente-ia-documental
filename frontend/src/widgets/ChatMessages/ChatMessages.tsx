@@ -1,6 +1,7 @@
 import type {
   Message as ChatMessage,
   Conversation,
+  Source,
 } from "@/entities/conversation/model/types.ts";
 import { hasRealConversationMessages } from "@/entities/conversation/model/conversation.factory.ts";
 import {
@@ -32,6 +33,8 @@ interface ChatMessagesProps {
   messages: ChatMessage[];
   messagesRef: RefObject<HTMLElement | null>;
   onExportMessagePdf?: (message: ChatMessage, index: number) => void;
+  onRegenerateMessage?: (message: ChatMessage, index: number) => void;
+  onOpenSource?: (source: Source) => void;
   onLoadOlderMessages?: () => void;
   pdfExportState?: ReturnType<typeof useExports>;
   starterComposer?: ReactNode;
@@ -64,6 +67,8 @@ export function ChatMessages({
   messages,
   messagesRef,
   onExportMessagePdf,
+  onRegenerateMessage,
+  onOpenSource,
   onLoadOlderMessages,
   pdfExportState,
   starterComposer,
@@ -150,7 +155,17 @@ export function ChatMessages({
             <Message
               key={`${message.role}-${messageKey}`}
               message={message}
-              onExportPdf={() => onExportMessagePdf?.(message, index)}
+              onExportPdf={
+                onExportMessagePdf
+                  ? () => onExportMessagePdf(message, index)
+                  : undefined
+              }
+              onRegenerate={
+                onRegenerateMessage && message.role === "assistant" && !isBusy
+                  ? () => onRegenerateMessage(message, index)
+                  : undefined
+              }
+              onOpenSource={onOpenSource}
               isExportingPdf={pdfExportState?.messageKey === messageKey}
               exportDisabled={Boolean(pdfExportState?.busyKey)}
             />

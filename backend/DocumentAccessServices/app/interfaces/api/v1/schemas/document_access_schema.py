@@ -121,6 +121,7 @@ class DocumentAssignmentActionRequest(BaseModel):
 class DocumentAssignmentResponse(BaseModel):
     assignment_id: str
     document_id: str
+    filename: str | None = None
     tenant_id: str
     assigned_to_user_id: str
     assigned_by_user_id: str
@@ -161,3 +162,11 @@ class NotificationResponse(BaseModel):
     read_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class NotificationPage(Page[NotificationResponse]):
+    unread_count: int = 0
+
+
+class NotificationsReadAllResponse(BaseModel):
+    updated: int
