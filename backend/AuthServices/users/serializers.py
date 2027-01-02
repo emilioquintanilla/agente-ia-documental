@@ -414,20 +414,6 @@ class TenantAreaSerializer(TenantScopedSerializer):
         fields = ("area_id", "tenant", "name", "parent_area", "is_active", "metadata", "created_at", "updated_at")
         read_only_fields = ("area_id", "created_at", "updated_at")
 
-    def validate(self, attrs):
-        attrs = super().validate(attrs)
-        if self.instance is not None and "parent_area" in attrs:
-            candidate = attrs.get("parent_area")
-            visited = {self.instance.area_id}
-            while candidate is not None:
-                if candidate.area_id in visited:
-                    raise serializers.ValidationError(
-                        {"parent_area": "No se puede crear una jerarquía circular entre áreas."}
-                    )
-                visited.add(candidate.area_id)
-                candidate = candidate.parent_area
-        return attrs
-
 
 class TenantMembershipSerializer(TenantScopedSerializer):
     tenant_relation = "area"
