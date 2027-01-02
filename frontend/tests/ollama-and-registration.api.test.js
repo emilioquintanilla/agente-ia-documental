@@ -60,7 +60,48 @@ test("registration, google OIDC, ollama and studio API adapters target expected 
     assert.equal(typeof authApi.setupStatusRequest, "function");
     assert.equal(typeof authApi.registerRequest, "function");
     assert.equal(typeof authApi.passwordResetRequest, "function");
+    assert.equal(typeof authApi.requestPasswordReset, "function");
+    assert.equal(typeof authApi.confirmPasswordReset, "function");
     assert.equal(typeof authApi.googleOidcLoginRequest, "function");
+
+    const origFetch = globalThis.fetch;
+    const fetched = [];
+    globalThis.fetch = async (url, init = {}) => {
+      fetched.push({
+        url: String(url),
+        method: init.method || "GET",
+        body: init.body ? JSON.parse(String(init.body)) : null,
+      });
+      return new Response(
+        JSON.stringify({ status: "accepted", detail: "ok" }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    };
+    try {
+      await authApi.requestPasswordReset("usuario@example.com");
+      await authApi.confirmPasswordReset(
+        "uid-123",
+        "tok-456",
+        "ClaveSegura!2027",
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    assert.equal(fetched.length, 2);
+    assert.ok(fetched[0].url.endsWith("/api/users/password-reset/request/"));
+    assert.equal(fetched[0].method, "POST");
+    assert.deepEqual(fetched[0].body, { email: "usuario@example.com" });
+    assert.ok(fetched[1].url.endsWith("/api/users/password-reset/confirm/"));
+    assert.equal(fetched[1].method, "POST");
+    assert.deepEqual(fetched[1].body, {
+      uid: "uid-123",
+      token: "tok-456",
+      new_password: "ClaveSegura!2027",
+    });
   } finally {
     await server.close();
     if (origWindow === undefined) {

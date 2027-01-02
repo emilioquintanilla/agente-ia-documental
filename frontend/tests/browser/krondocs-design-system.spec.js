@@ -336,3 +336,129 @@ test("Studio hides static code demos and Assignments enforces reject reason and 
   expect(errors).toEqual([]);
 });
 
+test("PasswordRecovery handles no-SMTP, fragment cleanup, confirm flow, WCAG 2.2 AA light/dark and 320px/390px", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  let smtpConfigured = false;
+  let confirmResponseMode = "invalid";
+  let lastConfirmBody = null;
+
+  await page.addInitScript(() => {
+    window.__BLANDSKRON_CONFIG__ = {
+      VITE_AUTH_BASE_URL: `${location.origin}/test-api`,
+    };
+  });
+
+  await page.route("**/test-api/api/users/setup-status/", (route) =>
+    route.fulfill({
+      json: {
+        needs_setup: false,
+        google_login_enabled: false,
+        google_client_id: null,
+        smtp_configured: smtpConfigured,
+      },
+    }),
+  );
+
+  await page.route("**/test-api/api/users/password-reset/request/", (route) =>
+    route.fulfill({
+      status: 202,
+      json: {
+        status: "accepted",
+        detail:
+          "Si el correo corresponde a una cuenta activa, enviamos instrucciones de recuperación.",
+      },
+    }),
+  );
+
+  await page.route("**/test-api/api/users/password-reset/confirm/", async (route) => {
+    lastConfirmBody = route.request().postDataJSON();
+    if (confirmResponseMode === "invalid") {
+      await route.fulfill({
+        status: 400,
+        json: {
+          code: "INVALID_LINK",
+          detail: "El enlace de recuperación no es válido o venció.",
+        },
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      json: {
+        status: "password_updated",
+        detail: "Contraseña actualizada correctamente.",
+      },
+    });
+  });
+
+  // 1. No-SMTP fallback
+  await page.goto("/login");
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await expect(page.getByRole("heading", { name: "Recuperar acceso" })).toBeVisible();
+  await expect(page.locator("body")).toContainText("servidor de correo (SMTP)");
+  await expect(page.getByRole("textbox", { name: "Correo electrónico" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Volver a iniciar sesión" }).click();
+  await expect(page.getByRole("heading", { name: "Bienvenido de nuevo" })).toBeVisible();
+
+  // 2. SMTP enabled: request reset + WCAG 2.2 AA light & dark + 320px/390px
+  smtpConfigured = true;
+  await page.reload();
+  await page.getByRole("button", { name: "¿Olvidaste tu contraseña?" }).click();
+  await page.getByLabel("Correo electrónico").fill("usuario@example.com");
+  await page.getByRole("button", { name: "Enviar enlace de recuperación" }).click();
+  await expect(page.getByRole("status")).toContainText("instrucciones de recuperación");
+
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((t) => {
+      document.documentElement.dataset.theme = t;
+    }, theme);
+    const axe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(axe.violations).toEqual([]);
+  }
+
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 3. Fragment-based confirm flow: hash is stripped immediately & survives StrictMode
+  await page.goto("/login#uid=MTI&token=abc-tok");
+  await expect(page.getByRole("heading", { name: "Definir nueva contraseña" })).toBeVisible();
+  const currentHash = await page.evaluate(() => window.location.hash);
+  expect(currentHash).toBe("");
+
+  await page.getByLabel("Nueva contraseña (mínimo 8 caracteres)").fill("ClaveSegura!2027");
+  await page.getByLabel("Confirmar nueva contraseña").fill("OtraClave!2027");
+  await page.getByRole("button", { name: "Guardar nueva contraseña" }).click();
+  await expect(page.getByRole("alert")).toContainText("Las contraseñas no coinciden");
+
+  await page.getByLabel("Confirmar nueva contraseña").fill("ClaveSegura!2027");
+  await page.getByRole("button", { name: "Guardar nueva contraseña" }).click();
+  await expect(page.getByRole("alert")).toContainText("no es válido o ya venció");
+  await expect(page.getByRole("button", { name: "Solicitar otro enlace" })).toBeVisible();
+
+  confirmResponseMode = "ok";
+  await page.getByRole("button", { name: "Guardar nueva contraseña" }).click();
+  await expect(page.getByRole("status")).toContainText("Contraseña actualizada correctamente");
+  expect(lastConfirmBody).toEqual({
+    uid: "MTI",
+    token: "abc-tok",
+    new_password: "ClaveSegura!2027",
+  });
+
+  await page.getByRole("button", { name: "Volver a iniciar sesión" }).click();
+  await expect(page.getByRole("heading", { name: "Bienvenido de nuevo" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+

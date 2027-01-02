@@ -1,7 +1,8 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .google_oidc import GoogleOidcLoginView
-from .registration import PasswordResetRequestView, RegisterView, SetupStatusView
+from .password_reset import PasswordResetConfirmView, PasswordResetRequestView
+from .registration import RegisterView, SetupStatusView
 from .views import (
     ChangePasswordView,
     DecoratedTokenRefreshView,
@@ -32,6 +33,7 @@ urlpatterns = [
     path('setup-status/', SetupStatusView.as_view(), name='setup_status'),
     path('register/', RegisterView.as_view(), name='register'),
     path('password-reset/request/', PasswordResetRequestView.as_view(), name='password_reset_request'),
+    path('password-reset/confirm/', PasswordResetConfirmView.as_view(), name='password_reset_confirm'),
     path('google/login/', GoogleOidcLoginView.as_view(), name='google_oidc_login'),
     path('login/', LoginView.as_view(), name='login'),
     path('me/', MeView.as_view(), name='me'),
