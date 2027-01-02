@@ -54,7 +54,7 @@ TENANT_ROLE_PERMISSIONS = {
 
 def tenant_membership_payload(user):
     user_group_rows = TenantUserGroup.objects.select_related("group").filter(
-        user_id=str(user.id), group__tenant_id=F("tenant_id")
+        user_id=str(user.id), group__tenant_id=F("tenant_id"), group__is_active=True
     )
     group_names_by_tenant = {}
     group_ids_by_tenant = {}
@@ -407,8 +407,22 @@ class TenantAreaSerializer(TenantScopedSerializer):
 
     class Meta:
         model = TenantArea
-        fields = ("area_id", "tenant", "name", "parent_area", "metadata", "created_at", "updated_at")
+        fields = ("area_id", "tenant", "name", "parent_area", "is_active", "metadata", "created_at", "updated_at")
         read_only_fields = ("area_id", "created_at", "updated_at")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is not None and "parent_area" in attrs:
+            candidate = attrs.get("parent_area")
+            visited = {self.instance.area_id}
+            while candidate is not None:
+                if candidate.area_id in visited:
+                    raise serializers.ValidationError(
+                        {"parent_area": "No se puede crear una jerarquía circular entre áreas."}
+                    )
+                visited.add(candidate.area_id)
+                candidate = candidate.parent_area
+        return attrs
 
 
 class TenantMembershipSerializer(TenantScopedSerializer):
@@ -580,6 +594,7 @@ class TenantGroupPermissionSerializer(serializers.ModelSerializer):
 class TenantGroupSerializer(TenantScopedSerializer):
     permissions = serializers.ListField(child=serializers.CharField(), write_only=True, required=False)
     permission_codes = serializers.SerializerMethodField(read_only=True)
+    member_count = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = TenantGroup
@@ -589,16 +604,21 @@ class TenantGroupSerializer(TenantScopedSerializer):
             "name",
             "description",
             "is_system",
+            "is_active",
             "metadata",
             "permissions",
             "permission_codes",
+            "member_count",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("group_id", "permission_codes", "created_at", "updated_at")
+        read_only_fields = ("group_id", "permission_codes", "member_count", "created_at", "updated_at")
 
     def get_permission_codes(self, group) -> list[str]:
         return list(TenantGroupPermission.objects.filter(group=group).values_list("permission_code", flat=True))
+
+    def get_member_count(self, group) -> int:
+        return TenantUserGroup.objects.filter(group=group, tenant_id=group.tenant_id).count()
 
     @transaction.atomic
     def create(self, validated_data):

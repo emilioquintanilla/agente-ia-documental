@@ -9,6 +9,7 @@ import {
   KeyRound,
   Save,
   ShieldCheck,
+  Trash2,
   X,
 } from "@/shared/components/Icon";
 import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
@@ -48,6 +49,7 @@ interface ManageUserModalProps {
     payload: ManageTenantUserPayload,
   ) => Promise<void>;
   onResetPassword: (membershipId: string, newPassword: string) => Promise<void>;
+  onSafeDelete?: (membershipId: string) => Promise<void>;
 }
 
 export function ManageUserModal({
@@ -60,6 +62,7 @@ export function ManageUserModal({
   actorIsSuperuser,
   onSaveProfile,
   onResetPassword,
+  onSafeDelete,
 }: ManageUserModalProps) {
   const [firstName, setFirstName] = useState(record?.firstName || "");
   const [lastName, setLastName] = useState(record?.lastName || "");
@@ -77,6 +80,9 @@ export function ManageUserModal({
   const [resettingPassword, setResettingPassword] = useState(false);
   const [resetError, setResetError] = useState("");
   const [resetSuccess, setResetSuccess] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [activeTab, setActiveTab] = useState<"profile" | "security">("profile");
 
   const effectivePermissions = useMemo(
@@ -89,6 +95,8 @@ export function ManageUserModal({
   const isLockedSuperuser = record.isSuperuser && !actorIsSuperuser;
   const cannotDeactivate = isLockedSuperuser || isSelf || isLastActiveAdmin;
   const cannotChangeRole = isLockedSuperuser || isLastActiveAdmin;
+  const canSafeDelete =
+    Boolean(onSafeDelete) && !cannotDeactivate && !record.lastLogin;
 
   function toggleGroup(groupId: string) {
     if (isLockedSuperuser) return;
@@ -376,86 +384,166 @@ export function ManageUserModal({
         )}
 
         {activeTab === "security" && (
-          <section
-            className="admin-reset-box"
-            aria-label="Restablecimiento asistido de contraseña"
-          >
-            <div className="admin-reset-header">
-              <KeyRound size={16} aria-hidden="true" />
-              <div>
-                <h3>Restablecer contraseña (asistido)</h3>
-                <p>
-                  Acción independiente del perfil. Define una nueva contraseña
-                  temporal y revoca las sesiones activas de este usuario.
-                </p>
+          <>
+            <section
+              className="admin-reset-box"
+              aria-label="Restablecimiento asistido de contraseña"
+            >
+              <div className="admin-reset-header">
+                <KeyRound size={16} aria-hidden="true" />
+                <div>
+                  <h3>Restablecer contraseña (asistido)</h3>
+                  <p>
+                    Acción independiente del perfil. Define una nueva contraseña
+                    temporal y revoca las sesiones activas de este usuario.
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <form className="admin-form" onSubmit={handleResetPassword}>
-              {resetError && (
-                <div className="admin-alert error" role="alert">
-                  <CircleAlert size={17} />
-                  {resetError}
+              <form className="admin-form" onSubmit={handleResetPassword}>
+                {resetError && (
+                  <div className="admin-alert error" role="alert">
+                    <CircleAlert size={17} />
+                    {resetError}
+                  </div>
+                )}
+                {resetSuccess && (
+                  <div className="admin-alert success" role="status">
+                    <Check size={17} />
+                    {resetSuccess}
+                  </div>
+                )}
+                <div className="admin-two-cols">
+                  <label>
+                    Nueva contraseña
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(event) => setNewPassword(event.target.value)}
+                      placeholder="Mínimo 8 caracteres"
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      disabled={isLockedSuperuser || resettingPassword}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Confirmar nueva contraseña
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(event) =>
+                        setConfirmPassword(event.target.value)
+                      }
+                      placeholder="Repite la contraseña"
+                      minLength={8}
+                      maxLength={128}
+                      autoComplete="new-password"
+                      disabled={isLockedSuperuser || resettingPassword}
+                      required
+                    />
+                  </label>
                 </div>
-              )}
-              {resetSuccess && (
-                <div className="admin-alert success" role="status">
-                  <Check size={17} />
-                  {resetSuccess}
+                <div className="admin-form-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={resettingPassword || deletingAccount}
+                    onClick={onClose}
+                  >
+                    Cerrar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-secondary"
+                    disabled={isLockedSuperuser || resettingPassword}
+                  >
+                    <KeyRound size={15} />
+                    {resettingPassword
+                      ? "Restableciendo..."
+                      : "Restablecer contraseña"}
+                  </button>
                 </div>
-              )}
-              <div className="admin-two-cols">
-                <label>
-                  Nueva contraseña
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(event) => setNewPassword(event.target.value)}
-                    placeholder="Mínimo 8 caracteres"
-                    minLength={8}
-                    maxLength={128}
-                    autoComplete="new-password"
-                    disabled={isLockedSuperuser || resettingPassword}
-                    required
-                  />
-                </label>
-                <label>
-                  Confirmar nueva contraseña
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    placeholder="Repite la contraseña"
-                    minLength={8}
-                    maxLength={128}
-                    autoComplete="new-password"
-                    disabled={isLockedSuperuser || resettingPassword}
-                    required
-                  />
-                </label>
-              </div>
-              <div className="admin-form-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  disabled={resettingPassword}
-                  onClick={onClose}
-                >
-                  Cerrar
-                </button>
-                <button
-                  type="submit"
-                  className="btn-secondary"
-                  disabled={isLockedSuperuser || resettingPassword}
-                >
-                  <KeyRound size={15} />
-                  {resettingPassword
-                    ? "Restableciendo..."
-                    : "Restablecer contraseña"}
-                </button>
-              </div>
-            </form>
-          </section>
+              </form>
+            </section>
+
+            {canSafeDelete && (
+              <section
+                className="admin-reset-box"
+                aria-label="Eliminar cuenta de prueba"
+                style={{ marginTop: 12 }}
+              >
+                <div className="admin-reset-header">
+                  <Trash2 size={16} aria-hidden="true" />
+                  <div>
+                    <h3>Eliminar cuenta de prueba</h3>
+                    <p>
+                      Esta cuenta nunca ha iniciado sesión. Puedes eliminarla de
+                      forma definitiva si fue creada solo para pruebas. Las
+                      cuentas con actividad histórica solo pueden desactivarse.
+                    </p>
+                  </div>
+                </div>
+                {deleteError && (
+                  <div className="admin-alert error" role="alert">
+                    <CircleAlert size={17} />
+                    {deleteError}
+                  </div>
+                )}
+                {!confirmDeleteAccount ? (
+                  <div className="admin-form-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={deletingAccount}
+                      onClick={() => setConfirmDeleteAccount(true)}
+                    >
+                      <Trash2 size={15} />
+                      Eliminar cuenta de prueba
+                    </button>
+                  </div>
+                ) : (
+                  <div className="admin-form-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={deletingAccount}
+                      onClick={() => setConfirmDeleteAccount(false)}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="action-button-primary"
+                      disabled={deletingAccount}
+                      onClick={async () => {
+                        if (!onSafeDelete || !record) return;
+                        setDeletingAccount(true);
+                        setDeleteError("");
+                        try {
+                          await onSafeDelete(record.membershipId);
+                          onClose();
+                        } catch (caught) {
+                          setDeleteError(
+                            toError(caught).message ||
+                              "No se pudo eliminar la cuenta.",
+                          );
+                        } finally {
+                          setDeletingAccount(false);
+                        }
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      {deletingAccount
+                        ? "Eliminando..."
+                        : "Confirmar eliminación"}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+          </>
         )}
       </div>
     </ModalDialog>

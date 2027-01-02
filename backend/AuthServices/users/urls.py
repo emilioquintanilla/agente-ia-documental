@@ -19,6 +19,8 @@ from .views import (
     UserViewSet,
 )
 
+from .workspace_and_smtp import SmtpStatusView, WorkspaceBrandingView
+
 router = DefaultRouter()
 router.register(r'crud', UserViewSet, basename='user')
 router.register(r'groups', GroupViewSet, basename='group')
@@ -40,5 +42,7 @@ urlpatterns = [
     path('logout/', LogoutView.as_view(), name='logout'),
     path('change-password/', ChangePasswordView.as_view(), name='change_password'),
     path('token/refresh/', DecoratedTokenRefreshView.as_view(), name='token_refresh'),
+    path('workspace-branding/', WorkspaceBrandingView.as_view(), name='workspace_branding'),
+    path('smtp-status/', SmtpStatusView.as_view(), name='smtp_status'),
     path('', include(router.urls)),
 ]

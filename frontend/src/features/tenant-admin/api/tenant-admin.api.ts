@@ -2,6 +2,7 @@ interface GroupForm {
   name: string;
   description?: string;
   permissions?: string[];
+  isActive?: boolean;
 }
 import type { MaybeClient } from "@/shared/api/types.ts";
 import { requireClient } from "@/shared/api/types.ts";
@@ -21,6 +22,7 @@ interface AreaDto {
   name?: string;
   parent_area?: string;
   parent_area_id?: string;
+  is_active?: boolean;
 }
 interface MembershipDto {
   membership_id?: string;
@@ -44,6 +46,8 @@ interface TenantGroupDto {
   name?: string;
   description?: string;
   is_system?: boolean;
+  is_active?: boolean;
+  member_count?: number;
   permission_codes?: string[];
   permissions?: string[];
 }
@@ -104,6 +108,7 @@ export function normalizeArea(area: AreaDto = {}) {
     tenantId: area.tenant || area.tenant_id || "",
     name: area.name || "",
     parentAreaId: area.parent_area || area.parent_area_id || "",
+    isActive: area.is_active !== false,
   };
 }
 
@@ -128,6 +133,9 @@ export function normalizeTenantGroup(group: TenantGroupDto = {}) {
     name: group.name || "",
     description: group.description || "",
     isSystem: Boolean(group.is_system),
+    isActive: group.is_active !== false,
+    memberCount:
+      typeof group.member_count === "number" ? group.member_count : 0,
     permissions: group.permission_codes || group.permissions || [],
   };
 }
@@ -330,23 +338,117 @@ export function createTenantGroup(
   ).then(normalizeTenantGroup);
 }
 
+export function updateTenant(
+  apiClient: MaybeClient,
+  tenantId: string,
+  form: { name?: string; taxId?: string | null; status?: string },
+) {
+  const body: Record<string, unknown> = {};
+  if (form.name !== undefined) body.name = form.name;
+  if (form.taxId !== undefined) body.tax_id = form.taxId || null;
+  if (form.status !== undefined) body.status = form.status;
+  return requireClient(apiClient)<Parameters<typeof normalizeTenant>[0]>(
+    `/api/users/tenants/${tenantId}/`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  ).then(normalizeTenant);
+}
+
+export function deleteTenant(apiClient: MaybeClient, tenantId: string) {
+  return requireClient(apiClient)<void>(`/api/users/tenants/${tenantId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function updateTenantArea(
+  apiClient: MaybeClient,
+  areaId: string,
+  form: { name?: string; parentAreaId?: string | null; isActive?: boolean },
+) {
+  const body: Record<string, unknown> = {};
+  if (form.name !== undefined) body.name = form.name;
+  if (form.parentAreaId !== undefined)
+    body.parent_area = form.parentAreaId || null;
+  if (form.isActive !== undefined) body.is_active = form.isActive;
+  return requireClient(apiClient)<Parameters<typeof normalizeArea>[0]>(
+    `/api/users/tenant-areas/${areaId}/`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  ).then(normalizeArea);
+}
+
+export function deleteTenantArea(apiClient: MaybeClient, areaId: string) {
+  return requireClient(apiClient)<void>(`/api/users/tenant-areas/${areaId}/`, {
+    method: "DELETE",
+  });
+}
+
 export function updateTenantGroup(
   apiClient: MaybeClient,
   groupId: string,
-  form: GroupForm,
+  form: Partial<GroupForm>,
 ) {
+  const body: Record<string, unknown> = {};
+  if (form.name !== undefined) body.name = form.name;
+  if (form.description !== undefined) body.description = form.description;
+  if (form.permissions !== undefined) body.permissions = form.permissions;
+  if (form.isActive !== undefined) body.is_active = form.isActive;
   return requireClient(apiClient)<Parameters<typeof normalizeTenantGroup>[0]>(
     `/api/users/tenant-groups/${groupId}/`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: form.name,
-        description: form.description || "",
-        permissions: form.permissions || [],
-      }),
+      body: JSON.stringify(body),
     },
   ).then(normalizeTenantGroup);
+}
+
+export function deleteTenantGroup(apiClient: MaybeClient, groupId: string) {
+  return requireClient(apiClient)<void>(
+    `/api/users/tenant-groups/${groupId}/`,
+    { method: "DELETE" },
+  );
+}
+
+export function safeDeleteTenantUser(
+  apiClient: MaybeClient,
+  membershipId: string,
+) {
+  return requireClient(apiClient)<{ status: string; detail: string }>(
+    `/api/users/tenant-memberships/${membershipId}/safe-delete/`,
+    { method: "DELETE" },
+  );
+}
+
+export interface SmtpStatusInfo {
+  configured: boolean;
+  host: string;
+  port: number;
+  use_tls: boolean;
+  from_email: string;
+}
+
+export function getSmtpStatus(apiClient: MaybeClient) {
+  return requireClient(apiClient)<SmtpStatusInfo>("/api/users/smtp-status/", {
+    method: "GET",
+  });
+}
+
+export function sendTestSmtpEmail(apiClient: MaybeClient, recipient?: string) {
+  return requireClient(apiClient)<{ status: string; detail: string }>(
+    "/api/users/smtp-status/",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(recipient ? { recipient } : {}),
+    },
+  );
 }
 
 export function assignTenantUserGroup(

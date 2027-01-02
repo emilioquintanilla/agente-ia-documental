@@ -7,6 +7,10 @@ import {
   createTenant,
   createTenantArea,
   createTenantGroup,
+  deleteTenant,
+  deleteTenantArea,
+  deleteTenantGroup,
+  getSmtpStatus,
   listTenantAreas,
   listTenantGroups,
   listTenantMemberships,
@@ -15,9 +19,14 @@ import {
   manageTenantUser,
   provisionTenantUser,
   resetTenantUserPassword,
+  safeDeleteTenantUser,
+  sendTestSmtpEmail,
   TENANT_PERMISSION_OPTIONS,
+  updateTenant,
+  updateTenantArea,
   updateTenantGroup,
   type ManageTenantUserPayload,
+  type SmtpStatusInfo,
 } from "@/features/tenant-admin/api/tenant-admin.api";
 import {
   filterTemplatePermissions,
@@ -25,10 +34,7 @@ import {
   PERMISSION_LABELS,
   ROLE_TEMPLATES,
 } from "@/features/tenant-admin/lib/roleTemplates.ts";
-import {
-  AdminPanel,
-  CompactList,
-} from "@/features/tenant-admin/ui/AdminPanel.tsx";
+import { AdminPanel } from "@/features/tenant-admin/ui/AdminPanel.tsx";
 import {
   CreateUserModal,
   type CreateUserFormValues,
@@ -46,9 +52,12 @@ import {
   Hash,
   KeyRound,
   Loader2,
+  Mail,
+  Pencil,
   Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from "@/shared/components/Icon";
 import { toError } from "@/shared/lib/errors.ts";
 import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
@@ -90,6 +99,7 @@ export function AdminPage({
               currentUser.activeTenant.tenant_name ||
               currentUser.activeTenant.name ||
               "Mi organización",
+            taxId: "",
             status: "ACTIVE",
           }
         : null,
@@ -113,8 +123,18 @@ export function AdminPage({
       invalidateLoads();
     };
   }, [invalidateLoads]);
-  const [tenantForm, setTenantForm] = useState({ name: "", taxId: "" });
-  const [areaForm, setAreaForm] = useState({ name: "", parentAreaId: "" });
+  const [tenantForm, setTenantForm] = useState({
+    tenantId: "",
+    name: "",
+    taxId: "",
+  });
+  const [areaForm, setAreaForm] = useState({
+    areaId: "",
+    name: "",
+    parentAreaId: "",
+  });
+  const [smtpStatus, setSmtpStatus] = useState<SmtpStatusInfo | null>(null);
+  const [sendingSmtpTest, setSendingSmtpTest] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [managingRecord, setManagingRecord] =
     useState<ManagedUserRecord | null>(null);
@@ -125,7 +145,7 @@ export function AdminPage({
     permissions: ["view_documents", "download_documents"],
   });
   useEffect(() => {
-    setAreaForm({ name: "", parentAreaId: "" });
+    setAreaForm({ areaId: "", name: "", parentAreaId: "" });
     setCreateModalOpen(false);
     setManagingRecord(null);
     setGroupForm({
@@ -272,6 +292,11 @@ export function AdminPage({
       } else if (!selectedTenantId && fallbackTenant) {
         setSelectedTenantId(fallbackTenant.tenantId);
       }
+      getSmtpStatus(authClient)
+        .then((status) => {
+          if (current()) setSmtpStatus(status);
+        })
+        .catch(() => {});
       if (!current()) return;
       setUsers(loadedUsers);
       setAreas(loadedAreas);
@@ -331,27 +356,115 @@ export function AdminPage({
     }
   }
 
-  async function handleCreateTenant(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveTenant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await runSave(async (assertCurrent) => {
-      const tenant = await createTenant(authClient, tenantForm);
-      assertCurrent();
-      setTenantForm({ name: "", taxId: "" });
-      setSelectedTenantId(tenant.tenantId);
-    }, "Organización creada correctamente.");
+    const editing = Boolean(tenantForm.tenantId);
+    await runSave(
+      async (assertCurrent) => {
+        if (tenantForm.tenantId) {
+          await updateTenant(authClient, tenantForm.tenantId, {
+            name: tenantForm.name,
+            taxId: tenantForm.taxId,
+          });
+        } else {
+          const tenant = await createTenant(authClient, tenantForm);
+          assertCurrent();
+          setSelectedTenantId(tenant.tenantId);
+        }
+        assertCurrent();
+        setTenantForm({ tenantId: "", name: "", taxId: "" });
+      },
+      editing
+        ? "Organización actualizada correctamente."
+        : "Organización creada correctamente.",
+    );
   }
 
-  async function handleCreateArea(event: FormEvent<HTMLFormElement>) {
+  async function handleToggleTenantStatus(tenant: {
+    tenantId: string;
+    status: string;
+  }) {
+    const nextStatus = tenant.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+    await runSave(
+      async () => {
+        await updateTenant(authClient, tenant.tenantId, { status: nextStatus });
+      },
+      nextStatus === "ACTIVE"
+        ? "Organización reactivada."
+        : "Organización inhabilitada.",
+    );
+  }
+
+  async function handleDeleteTenant(tenant: {
+    tenantId: string;
+    name: string;
+  }) {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `¿Eliminar la organización "${tenant.name}"? Solo se permite si está vacía y no tiene usuarios ni historial.`,
+      )
+    ) {
+      return;
+    }
+    await runSave(async () => {
+      await deleteTenant(authClient, tenant.tenantId);
+    }, "Organización eliminada correctamente.");
+  }
+
+  async function handleSaveArea(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await runSave(async (assertCurrent) => {
-      await createTenantArea(authClient, {
-        tenantId: selectedTenant.tenantId,
-        name: areaForm.name,
-        parentAreaId: areaForm.parentAreaId,
-      });
-      assertCurrent();
-      setAreaForm({ name: "", parentAreaId: "" });
-    }, "Área creada correctamente.");
+    const editing = Boolean(areaForm.areaId);
+    await runSave(
+      async (assertCurrent) => {
+        if (areaForm.areaId) {
+          await updateTenantArea(authClient, areaForm.areaId, {
+            name: areaForm.name,
+            parentAreaId: areaForm.parentAreaId || null,
+          });
+        } else {
+          await createTenantArea(authClient, {
+            tenantId: selectedTenant.tenantId,
+            name: areaForm.name,
+            parentAreaId: areaForm.parentAreaId,
+          });
+        }
+        assertCurrent();
+        setAreaForm({ areaId: "", name: "", parentAreaId: "" });
+      },
+      editing
+        ? "Área actualizada correctamente."
+        : "Área creada correctamente.",
+    );
+  }
+
+  async function handleToggleAreaStatus(area: {
+    areaId: string;
+    isActive: boolean;
+  }) {
+    const nextActive = !area.isActive;
+    await runSave(
+      async () => {
+        await updateTenantArea(authClient, area.areaId, {
+          isActive: nextActive,
+        });
+      },
+      nextActive ? "Área reactivada." : "Área inhabilitada.",
+    );
+  }
+
+  async function handleDeleteArea(area: { areaId: string; name: string }) {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `¿Eliminar el área "${area.name}"? Solo se permite si no tiene subáreas ni usuarios asignados.`,
+      )
+    ) {
+      return;
+    }
+    await runSave(async () => {
+      await deleteTenantArea(authClient, area.areaId);
+    }, "Área eliminada correctamente.");
   }
 
   async function handleCreateUser(values: CreateUserFormValues) {
@@ -381,6 +494,12 @@ export function AdminPage({
     setSuccess("Contraseña del usuario restablecida correctamente.");
   }
 
+  async function handleSafeDeleteUser(membershipId: string) {
+    await safeDeleteTenantUser(authClient, membershipId);
+    setSuccess("Cuenta de prueba eliminada correctamente.");
+    await loadData();
+  }
+
   async function handleSaveGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await runSave(async (assertCurrent) => {
@@ -400,6 +519,56 @@ export function AdminPage({
         permissions: ["view_documents", "download_documents"],
       });
     }, "Grupo y permisos guardados.");
+  }
+
+  async function handleToggleGroupStatus(group: {
+    groupId: string;
+    isActive: boolean;
+  }) {
+    const nextActive = !group.isActive;
+    await runSave(
+      async () => {
+        await updateTenantGroup(authClient, group.groupId, {
+          isActive: nextActive,
+        });
+      },
+      nextActive
+        ? "Grupo reactivado. Sus permisos vuelven a aplicarse."
+        : "Grupo inhabilitado. Sus miembros se conservan sin permisos de este grupo.",
+    );
+  }
+
+  async function handleDeleteGroup(group: {
+    groupId: string;
+    name: string;
+    memberCount: number;
+  }) {
+    const warning =
+      group.memberCount > 0
+        ? `¿Eliminar el grupo "${group.name}"? ${group.memberCount} usuario(s) perderán los permisos asignados por este grupo.`
+        : `¿Eliminar el grupo "${group.name}"?`;
+    if (typeof window !== "undefined" && !window.confirm(warning)) {
+      return;
+    }
+    await runSave(async () => {
+      await deleteTenantGroup(authClient, group.groupId);
+    }, "Grupo eliminado correctamente.");
+  }
+
+  async function handleSendTestSmtp() {
+    setSendingSmtpTest(true);
+    setError("");
+    setSuccess("");
+    try {
+      const result = await sendTestSmtpEmail(authClient);
+      setSuccess(result.detail || "Correo de prueba enviado correctamente.");
+    } catch (caught) {
+      setError(
+        toError(caught).message || "No se pudo enviar el correo de prueba.",
+      );
+    } finally {
+      setSendingSmtpTest(false);
+    }
   }
 
   function togglePermission(permission: string) {
@@ -486,11 +655,15 @@ export function AdminPage({
                 {isGlobalAdmin && (
                   <AdminPanel
                     icon={Building2}
-                    title="Crear organización"
-                    subtitle="Alta de una nueva organización aislada en la plataforma."
+                    title={
+                      tenantForm.tenantId
+                        ? "Editar organización"
+                        : "Organizaciones"
+                    }
+                    subtitle="Crea, edita, inhabilita o elimina organizaciones vacías de la plataforma."
                     featured
                   >
-                    <form className="admin-form" onSubmit={handleCreateTenant}>
+                    <form className="admin-form" onSubmit={handleSaveTenant}>
                       <label>
                         Nombre de la organización
                         <div className="admin-input-with-icon">
@@ -525,24 +698,129 @@ export function AdminPage({
                         </div>
                       </label>
                       <div className="admin-form-actions">
+                        {tenantForm.tenantId && (
+                          <button
+                            className="btn-secondary"
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() =>
+                              setTenantForm({
+                                tenantId: "",
+                                name: "",
+                                taxId: "",
+                              })
+                            }
+                          >
+                            Cancelar edición
+                          </button>
+                        )}
                         <button
                           className="action-button-primary"
                           type="submit"
                           disabled={isSaving}
                         >
-                          <Save size={15} /> Crear organización
+                          <Save size={15} />{" "}
+                          {tenantForm.tenantId
+                            ? "Guardar cambios"
+                            : "Crear organización"}
                         </button>
                       </div>
                     </form>
+                    <div
+                      className="ui-table-scroll"
+                      style={{ marginTop: 14 }}
+                      aria-label="Directorio de organizaciones"
+                    >
+                      <table className="ui-data-table">
+                        <thead>
+                          <tr>
+                            <th>Organización</th>
+                            <th>Estado</th>
+                            <th>Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {availableTenants.map((tenant) => {
+                            const isActiveOrg = tenant.status === "ACTIVE";
+                            const taxIdValue = tenant.taxId || "";
+                            return (
+                              <tr key={tenant.tenantId}>
+                                <td>
+                                  <strong>{tenant.name}</strong>
+                                  {taxIdValue && (
+                                    <div className="admin-field-hint">
+                                      {taxIdValue}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <span
+                                    className={`status-pill ${isActiveOrg ? "is-active" : "is-inactive"}`}
+                                  >
+                                    {isActiveOrg ? "Activa" : "Inhabilitada"}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div
+                                    className="ui-toolbar-row"
+                                    style={{ gap: 6 }}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        setTenantForm({
+                                          tenantId: tenant.tenantId,
+                                          name: tenant.name,
+                                          taxId: taxIdValue || "",
+                                        })
+                                      }
+                                      aria-label={`Editar ${tenant.name}`}
+                                    >
+                                      <Pencil size={13} aria-hidden="true" />
+                                      Editar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        void handleToggleTenantStatus(tenant)
+                                      }
+                                    >
+                                      {isActiveOrg
+                                        ? "Inhabilitar"
+                                        : "Reactivar"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        void handleDeleteTenant(tenant)
+                                      }
+                                      aria-label={`Eliminar ${tenant.name}`}
+                                    >
+                                      <Trash2 size={13} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </AdminPanel>
                 )}
 
                 <AdminPanel
                   icon={FolderTree}
-                  title="Áreas"
-                  subtitle="Estructura interna de departamentos y unidades."
+                  title={areaForm.areaId ? "Editar área" : "Áreas"}
+                  subtitle="Estructura interna de departamentos, subáreas y estado operativo."
                 >
-                  <form className="admin-form" onSubmit={handleCreateArea}>
+                  <form className="admin-form" onSubmit={handleSaveArea}>
                     <label>
                       Nombre del área
                       <input
@@ -569,31 +847,193 @@ export function AdminPage({
                         }
                       >
                         <option value="">Sin área padre</option>
-                        {tenantAreas.map((area) => (
-                          <option key={area.areaId} value={area.areaId}>
-                            {area.name}
-                          </option>
-                        ))}
+                        {tenantAreas
+                          .filter((area) => area.areaId !== areaForm.areaId)
+                          .map((area) => (
+                            <option key={area.areaId} value={area.areaId}>
+                              {area.name}
+                            </option>
+                          ))}
                       </select>
                     </label>
                     <div className="admin-form-actions">
+                      {areaForm.areaId && (
+                        <button
+                          className="btn-secondary"
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() =>
+                            setAreaForm({
+                              areaId: "",
+                              name: "",
+                              parentAreaId: "",
+                            })
+                          }
+                        >
+                          Cancelar edición
+                        </button>
+                      )}
                       <button
                         className="action-button-primary"
                         type="submit"
                         disabled={isSaving || !selectedTenant}
                       >
-                        <Save size={15} /> Crear área
+                        <Save size={15} />{" "}
+                        {areaForm.areaId ? "Guardar área" : "Crear área"}
                       </button>
                     </div>
                   </form>
-                  <CompactList
-                    items={tenantAreas.map((area) => ({
-                      id: area.areaId,
-                      title: area.name,
-                      detail: area.parentAreaId ? "Subárea" : "Área raíz",
-                    }))}
-                    empty="Sin áreas creadas."
-                  />
+                  {tenantAreas.length === 0 ? (
+                    <p className="admin-field-hint" style={{ marginTop: 12 }}>
+                      Sin áreas creadas.
+                    </p>
+                  ) : (
+                    <div
+                      className="ui-table-scroll"
+                      style={{ marginTop: 14 }}
+                      aria-label="Directorio de áreas"
+                    >
+                      <table className="ui-data-table">
+                        <thead>
+                          <tr>
+                            <th>Área</th>
+                            <th>Dependencia</th>
+                            <th>Estado</th>
+                            <th>Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {tenantAreas.map((area) => {
+                            const parentName = area.parentAreaId
+                              ? areasById.get(area.parentAreaId) || "Subárea"
+                              : "Área raíz";
+                            const usersInArea = tenantMemberships.filter(
+                              (m) => m.areaId === area.areaId,
+                            ).length;
+                            return (
+                              <tr key={area.areaId}>
+                                <td>
+                                  <strong>{area.name}</strong>
+                                  <div className="admin-field-hint">
+                                    {usersInArea}{" "}
+                                    {usersInArea === 1 ? "usuario" : "usuarios"}
+                                  </div>
+                                </td>
+                                <td>{parentName}</td>
+                                <td>
+                                  <span
+                                    className={`status-pill ${area.isActive ? "is-active" : "is-inactive"}`}
+                                  >
+                                    {area.isActive ? "Activa" : "Inactiva"}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div
+                                    className="ui-toolbar-row"
+                                    style={{ gap: 6 }}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        setAreaForm({
+                                          areaId: area.areaId,
+                                          name: area.name,
+                                          parentAreaId: area.parentAreaId,
+                                        })
+                                      }
+                                      aria-label={`Editar área ${area.name}`}
+                                    >
+                                      <Pencil size={13} aria-hidden="true" />
+                                      Editar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        void handleToggleAreaStatus(area)
+                                      }
+                                    >
+                                      {area.isActive
+                                        ? "Inhabilitar"
+                                        : "Reactivar"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        void handleDeleteArea(area)
+                                      }
+                                      aria-label={`Eliminar área ${area.name}`}
+                                    >
+                                      <Trash2 size={13} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </AdminPanel>
+
+                <AdminPanel
+                  icon={Mail}
+                  title="Correo saliente (SMTP)"
+                  subtitle="Estado del servidor de correo para recuperación de contraseña y avisos."
+                >
+                  <div className="settings-kv-list">
+                    <div className="settings-kv-item">
+                      <span>Estado</span>
+                      <strong>
+                        {smtpStatus?.configured
+                          ? "Activo y configurado"
+                          : "Pendiente de configuración"}
+                      </strong>
+                    </div>
+                    {smtpStatus?.configured && (
+                      <>
+                        <div className="settings-kv-item">
+                          <span>Servidor</span>
+                          <strong>
+                            {smtpStatus.host}:{smtpStatus.port}
+                          </strong>
+                        </div>
+                        <div className="settings-kv-item">
+                          <span>Remitente</span>
+                          <strong>{smtpStatus.from_email}</strong>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {smtpStatus?.configured ? (
+                    <div
+                      className="admin-form-actions"
+                      style={{ marginTop: 12 }}
+                    >
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={sendingSmtpTest}
+                        onClick={() => void handleSendTestSmtp()}
+                      >
+                        <Mail size={15} aria-hidden="true" />
+                        {sendingSmtpTest
+                          ? "Enviando prueba..."
+                          : "Enviar correo de prueba"}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="admin-field-hint" style={{ marginTop: 10 }}>
+                      Configura las variables de correo saliente en el servidor
+                      para habilitar la recuperación de contraseña por correo.
+                    </p>
+                  )}
                 </AdminPanel>
               </div>
             ) : (
@@ -615,8 +1055,100 @@ export function AdminPage({
                 <AdminPanel
                   icon={ShieldCheck}
                   title="Grupos, plantillas de roles y permisos"
-                  subtitle="Aplica una plantilla base o ajusta permisos individuales por categoría."
+                  subtitle="Administra el directorio de grupos, inhabilita temporalmente o ajusta permisos individuales por categoría."
                 >
+                  {tenantScopedGroups.length > 0 && (
+                    <div
+                      className="ui-table-scroll"
+                      style={{ marginBottom: 16 }}
+                      aria-label="Directorio de grupos"
+                    >
+                      <table className="ui-data-table">
+                        <thead>
+                          <tr>
+                            <th>Grupo</th>
+                            <th>Miembros</th>
+                            <th>Permisos</th>
+                            <th>Estado</th>
+                            <th>Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {tenantScopedGroups.map((group) => (
+                            <tr key={group.groupId}>
+                              <td>
+                                <strong>{group.name}</strong>
+                                {group.description && (
+                                  <div className="admin-field-hint">
+                                    {group.description}
+                                  </div>
+                                )}
+                              </td>
+                              <td>{group.memberCount}</td>
+                              <td>{group.permissions.length} permisos</td>
+                              <td>
+                                <span
+                                  className={`status-pill ${group.isActive ? "is-active" : "is-inactive"}`}
+                                >
+                                  {group.isActive ? "Activo" : "Inactivo"}
+                                </span>
+                              </td>
+                              <td>
+                                <div
+                                  className="ui-toolbar-row"
+                                  style={{ gap: 6 }}
+                                >
+                                  <button
+                                    type="button"
+                                    className="settings-copy-btn"
+                                    disabled={isSaving}
+                                    onClick={() =>
+                                      setGroupForm({
+                                        groupId: group.groupId,
+                                        name: group.name,
+                                        description: group.description,
+                                        permissions: group.permissions,
+                                      })
+                                    }
+                                    aria-label={`Editar grupo ${group.name}`}
+                                  >
+                                    <Pencil size={13} aria-hidden="true" />
+                                    Editar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="settings-copy-btn"
+                                    disabled={isSaving}
+                                    onClick={() =>
+                                      void handleToggleGroupStatus(group)
+                                    }
+                                  >
+                                    {group.isActive
+                                      ? "Inhabilitar"
+                                      : "Reactivar"}
+                                  </button>
+                                  {!group.isSystem && (
+                                    <button
+                                      type="button"
+                                      className="settings-copy-btn"
+                                      disabled={isSaving}
+                                      onClick={() =>
+                                        void handleDeleteGroup(group)
+                                      }
+                                      aria-label={`Eliminar grupo ${group.name}`}
+                                    >
+                                      <Trash2 size={13} aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
                   <form className="admin-form" onSubmit={handleSaveGroup}>
                     <label>
                       Grupo existente o nuevo
@@ -812,6 +1344,7 @@ export function AdminPage({
         actorIsSuperuser={isGlobalAdmin}
         onSaveProfile={handleManageUser}
         onResetPassword={handleResetUserPassword}
+        onSafeDelete={handleSafeDeleteUser}
       />
     </SettingsCenterLayout>
   );

@@ -226,3 +226,22 @@ docker compose --env-file .env -f compose.yaml up -d --no-deps auth-service
   - `docker compose down` detiene y elimina contenedores conservando los volúmenes `postgres_data`, `runtime_secrets`, `auth_signing_keys`, `auth_verification_keys`, `ollama_models` y la carpeta `./documents`.
   - Solo usa `docker compose down -v` si deseas borrar permanentemente la base de datos y los secretos locales.
 - **Medición de latencias en ejecución real:** con el stack activo, ejecuta `python3 scripts/eval/benchmark_local_budget.py` para registrar mediciones reales en `.release-reports/PERFORMANCE_BUDGET.json`.
+
+
+## Migración SQL 012: Estado `is_active` en Áreas y Grupos (Paquete 3)
+
+Para instalaciones existentes en producción (p. ej. AWS Lightsail), aplica esta migración idempotente antes de desplegar la nueva imagen de `auth-service` (`auth_runtime` ya tiene permisos completos sobre `public.tenant_areas` y `public.tenant_groups`, por lo que no se requieren cambios de roles ni `GRANT`):
+
+```bash
+docker compose -f docker/docker-compose.yml exec -T postgres \
+  psql -U postgres -d "${POSTGRES_DB:-blandskron_documental}" \
+  < scripts/database/migrations/012_tenant_areas_groups_is_active.sql
+```
+
+Verificación rápida:
+
+```bash
+docker compose -f docker/docker-compose.yml exec -T postgres \
+  psql -U postgres -d "${POSTGRES_DB:-blandskron_documental}" \
+  -c "SELECT table_name, column_name, data_type, column_default FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('tenant_areas','tenant_groups') AND column_name='is_active';"
+```

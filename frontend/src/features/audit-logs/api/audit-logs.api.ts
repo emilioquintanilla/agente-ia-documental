@@ -26,6 +26,9 @@ export async function fetchAuditLogs(
     action,
     resourceType,
     userId,
+    dateFrom,
+    dateTo,
+    search,
     limit = 25,
     offset = 0,
     signal,
@@ -33,6 +36,9 @@ export async function fetchAuditLogs(
     action?: string;
     resourceType?: string;
     userId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    search?: string;
     limit?: number;
     offset?: number;
     signal?: AbortSignal;
@@ -45,6 +51,9 @@ export async function fetchAuditLogs(
   if (action) params.set("action", action);
   if (resourceType) params.set("resource_type", resourceType);
   if (userId) params.set("user_id", userId);
+  if (dateFrom) params.set("date_from", dateFrom);
+  if (dateTo) params.set("date_to", dateTo);
+  if (search) params.set("search", search);
   const raw = await requireClient(authClient)<AuditLogPage>(
     `/api/audit-logs/?${params.toString()}`,
     { method: "GET", ...(signal ? { signal } : {}) },
