@@ -131,7 +131,7 @@ def test_document_access_and_hidden_errors(records):
         for document in (documents["private"], "missing"):
             with pytest.raises(HTTPException) as error:
                 add_document(conversation, document, use_case)
-            assert (error.value.status_code, error.value.detail) == (404, "Conversation or document not found.")
+            assert (error.value.status_code, error.value.detail) == (404, "Conversación o documento no encontrado.")
 
         assert add_document(conversation, documents["owned"], use_case).deleted
         assert repo.add_document(conversation, documents["legacy-owner"])

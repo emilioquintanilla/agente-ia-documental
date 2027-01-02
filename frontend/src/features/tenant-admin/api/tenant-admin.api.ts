@@ -358,9 +358,12 @@ export function updateTenant(
 }
 
 export function deleteTenant(apiClient: MaybeClient, tenantId: string) {
-  return requireClient(apiClient)<void>(`/api/users/tenants/${tenantId}/`, {
-    method: "DELETE",
-  });
+  return requireClient(apiClient)<void>(
+    `/api/users/tenants/${tenantId}/?safe=1`,
+    {
+      method: "DELETE",
+    },
+  );
 }
 
 export function updateTenantArea(

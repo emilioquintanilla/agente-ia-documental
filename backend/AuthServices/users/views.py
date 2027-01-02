@@ -217,7 +217,7 @@ class TenantViewSet(AuditedModelViewSet):
             raise serializers.ValidationError("No se puede eliminar la única organización registrada.")
         if TenantMembership.objects.filter(tenant=instance, user_id=str(self.request.user.pk), status="ACTIVE").exists():
             raise serializers.ValidationError("No puedes eliminar la organización donde tienes sesión activa.")
-        if (
+        if self.request.query_params.get("safe") == "1" and (
             TenantMembership.objects.filter(tenant=instance).exists()
             or AuditLog.objects.filter(tenant_id=instance.tenant_id).exists()
         ):

@@ -44,7 +44,7 @@ export function ProfilePermissions({ user }: { user: AuthUser }) {
   return (
     <section
       className="profile-card profile-permissions"
-      aria-labelledby="profile-permissions-title"
+      aria-label="Permisos efectivos de la sesión"
     >
       <div className="profile-card-header">
         <h3 id="profile-permissions-title">Detalle de alcance en el espacio</h3>

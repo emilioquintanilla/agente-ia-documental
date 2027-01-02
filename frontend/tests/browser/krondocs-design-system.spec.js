@@ -634,6 +634,7 @@ test("Admin user directory supports KPIs, filters, ManageUserModal, assisted res
   await expect(directory).toContainText("Inactivos");
 
   // WCAG 2.2 AA in light & dark + 320px/390px without horizontal overflow
+  await page.emulateMedia({ reducedMotion: "reduce" });
   for (const theme of ["light", "dark"]) {
     await page.evaluate((t) => {
       document.documentElement.dataset.theme = t;
