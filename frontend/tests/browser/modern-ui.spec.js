@@ -169,6 +169,16 @@ async function prepare(page, { authenticated = true, theme = "light" } = {}) {
           status: "ACTIVE",
         },
       ]);
+    if (path.endsWith("/api/users/workspace-branding/"))
+      return json({ branding: {} });
+    if (path.endsWith("/api/users/smtp-status/"))
+      return json({
+        configured: false,
+        host: "",
+        port: 587,
+        use_tls: true,
+        from_email: "",
+      });
     if (path.endsWith("/studio/artifacts") || path.endsWith("/studio/jobs"))
       return json({ items: [] });
     if (

@@ -219,12 +219,10 @@ class TenantViewSet(AuditedModelViewSet):
             raise serializers.ValidationError("No puedes eliminar la organización donde tienes sesión activa.")
         if (
             TenantMembership.objects.filter(tenant=instance).exists()
-            or TenantArea.objects.filter(tenant=instance).exists()
-            or TenantGroup.objects.filter(tenant=instance).exists()
-            or AuditLog.objects.filter(tenant=instance).exists()
+            or AuditLog.objects.filter(tenant_id=instance.tenant_id).exists()
         ):
             raise serializers.ValidationError(
-                "Solo se pueden eliminar organizaciones de prueba vacías sin usuarios, áreas, grupos ni auditoría. Usa Inhabilitar para suspenderla."
+                "Solo se pueden eliminar organizaciones de prueba sin usuarios ni auditoría. Usa Inhabilitar para suspenderla."
             )
         super().perform_destroy(instance)
 
@@ -273,7 +271,12 @@ class TenantAreaViewSet(AuditedModelViewSet):
         )
 
     def perform_destroy(self, instance):
-        if TenantArea.objects.filter(parent_area=instance).exists():
+        if (
+            not self.request.user.is_superuser
+            and TenantArea.objects.filter(parent_area=instance).exclude(tenant_id=instance.tenant_id).exists()
+        ):
+            raise PermissionDenied("No se puede eliminar un área referenciada por otra organización.")
+        if TenantArea.objects.filter(parent_area=instance, tenant_id=instance.tenant_id).exists():
             raise serializers.ValidationError(
                 "No se puede eliminar un área que tiene subáreas dependientes. Reubícalas primero o inhabilita el área."
             )

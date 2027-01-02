@@ -148,6 +148,8 @@ class UserProfileSerializer(serializers.Serializer):
     first_name = serializers.CharField(allow_blank=True)
     last_name = serializers.CharField(allow_blank=True)
     display_name = serializers.CharField()
+    last_login = serializers.DateTimeField(allow_null=True, required=False)
+    date_joined = serializers.DateTimeField(allow_null=True, required=False)
     is_staff = serializers.BooleanField()
     is_superuser = serializers.BooleanField()
     is_superadmin = serializers.BooleanField()

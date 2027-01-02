@@ -23,6 +23,7 @@ async function prepare(page, respond) {
     const json = (body, status = 200) => route.fulfill({ status, json: body });
     if (path.endsWith("/api/users/me/")) return json(identity);
     if (path.endsWith("/api/users/token/refresh/")) return json({ access: access("renewed") });
+    if (path.endsWith("/api/users/workspace-branding/")) return json({ branding: {} });
     if (path.endsWith("/api/v1/profile")) return json({ user_id: "123", profile_id: null, version: 0, additional_info: {} });
     if (path.endsWith("/api/v1/transfers")) return json({ items: [], limit: 50, offset: 0, has_more: false });
     if (path.endsWith("/api/v1/conversations")) return json([{ conversation_id: "remote-chat", title: "Chat sintético" }]);

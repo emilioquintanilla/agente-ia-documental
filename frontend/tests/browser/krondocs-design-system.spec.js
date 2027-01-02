@@ -661,6 +661,7 @@ test("Admin user directory supports KPIs, filters, ManageUserModal, assisted res
   await expect(dialog).toContainText("Registrar conformidad");
 
   // Separate assisted password reset works without closing or touching profile
+  await dialog.getByRole("tab", { name: "Seguridad y acceso" }).click();
   await dialog.getByLabel("Nueva contraseña", { exact: true }).fill("ClaveTemporal#2027");
   await dialog.getByLabel("Confirmar nueva contraseña").fill("ClaveTemporal#2027");
   await dialog.getByRole("button", { name: "Restablecer contraseña" }).click();
@@ -668,6 +669,7 @@ test("Admin user directory supports KPIs, filters, ManageUserModal, assisted res
   expect(lastResetPayload).toEqual({ new_password: "ClaveTemporal#2027" });
 
   // Save role edit
+  await dialog.getByRole("tab", { name: "Perfil y permisos" }).click();
   await dialog.getByLabel("Rol en la organización").selectOption("LEADER");
   await dialog.getByRole("button", { name: "Guardar cambios" }).click();
   expect(lastManagePayload?.role).toBe("LEADER");
