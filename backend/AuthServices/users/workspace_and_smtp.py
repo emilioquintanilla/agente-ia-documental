@@ -77,7 +77,7 @@ class WorkspaceBrandingView(APIView):
             return Response({}, status=status.HTTP_200_OK)
         meta = tenant.metadata if isinstance(tenant.metadata, dict) else {}
         branding = meta.get("branding") if isinstance(meta.get("branding"), dict) else {}
-        return Response(branding, status=status.HTTP_200_OK)
+        return Response({"branding": branding, **branding}, status=status.HTTP_200_OK)
 
     @extend_schema(
         tags=["Organización"],
@@ -88,11 +88,15 @@ class WorkspaceBrandingView(APIView):
         tenant = _resolve_active_tenant(request.user)
         if tenant is None or not _is_tenant_admin_for(request.user, tenant):
             raise PermissionDenied("Solo administradores de la organización pueden actualizar la personalización.")
-        serializer = WorkspaceBrandingSerializer(data=request.data, partial=True)
+        raw_payload = request.data.get("branding") if isinstance(request.data, dict) and "branding" in request.data else request.data
+        serializer = WorkspaceBrandingSerializer(data=raw_payload if isinstance(raw_payload, dict) else {}, partial=True)
         serializer.is_valid(raise_exception=True)
         meta = dict(tenant.metadata) if isinstance(tenant.metadata, dict) else {}
-        current_branding = dict(meta.get("branding")) if isinstance(meta.get("branding"), dict) else {}
-        current_branding.update(serializer.validated_data)
+        if isinstance(raw_payload, dict) and len(raw_payload) == 0:
+            current_branding = {}
+        else:
+            current_branding = dict(meta.get("branding")) if isinstance(meta.get("branding"), dict) else {}
+            current_branding.update(serializer.validated_data)
         meta["branding"] = current_branding
         tenant.metadata = meta
         tenant.save(update_fields=["metadata", "updated_at"])
@@ -104,7 +108,7 @@ class WorkspaceBrandingView(APIView):
             tenant_id=tenant.tenant_id,
             metadata={"changed_fields": sorted(serializer.validated_data.keys())},
         )
-        return Response(current_branding, status=status.HTTP_200_OK)
+        return Response({"branding": current_branding, **current_branding}, status=status.HTTP_200_OK)
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -126,8 +130,10 @@ class SmtpStatusView(APIView):
         return Response(
             {
                 "configured": is_smtp_configured(),
+                "host": host,
                 "host_hint": host if host else None,
                 "port": int(getattr(django_settings, "EMAIL_PORT", 587) or 587),
+                "use_tls": bool(getattr(django_settings, "EMAIL_USE_TLS", True)),
                 "from_email": getattr(django_settings, "DEFAULT_FROM_EMAIL", ""),
                 "origin_configured": bool(origin and origin in cors_origins),
             },
@@ -181,6 +187,42 @@ class SmtpStatusView(APIView):
                 "sent": True,
                 "recipient": recipient,
                 "detail": f"Correo de verificación enviado correctamente a {recipient}.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class LogoutAllSessionsResponseSerializer(serializers.Serializer):
+    revoked_sessions = serializers.IntegerField()
+    detail = serializers.CharField()
+
+
+@method_decorator(never_cache, name="dispatch")
+class LogoutAllSessionsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=["Autenticación"], responses={200: LogoutAllSessionsResponseSerializer})
+    def post(self, request):
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+        revoked = 0
+        for token in OutstandingToken.objects.filter(user=request.user):
+            _, created = BlacklistedToken.objects.get_or_create(token=token)
+            if created:
+                revoked += 1
+        tenant = _resolve_active_tenant(request.user)
+        record_audit_log(
+            action="auth.logout_all",
+            resource_type="auth",
+            resource_id=str(request.user.pk),
+            actor_user_id=request.user.pk,
+            tenant_id=tenant.tenant_id if tenant else None,
+            metadata={"revoked_sessions": revoked},
+        )
+        return Response(
+            {
+                "revoked_sessions": revoked,
+                "detail": "Se cerraron todas las sesiones activas de tu cuenta.",
             },
             status=status.HTTP_200_OK,
         )

@@ -113,6 +113,8 @@ def serialize_user_profile(user):
         "first_name": user.first_name,
         "last_name": user.last_name,
         "display_name": display_name,
+        "last_login": user.last_login.isoformat() if user.last_login else None,
+        "date_joined": user.date_joined.isoformat() if user.date_joined else None,
         "is_staff": user.is_staff,
         "is_superuser": user.is_superuser,
         "is_superadmin": user.is_superuser,

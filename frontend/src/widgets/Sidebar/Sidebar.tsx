@@ -35,6 +35,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   Search,
   Settings,
@@ -79,6 +80,9 @@ export function Sidebar({
   const sidebarResize = useSidebarResize();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [conversationSearch, setConversationSearch] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const profileTriggerRef = useRef<HTMLButtonElement>(null);
   const inlineProfileMenuRef = useRef<HTMLDivElement>(null);
   const { preference, setPreference } = useTheme();
@@ -96,14 +100,20 @@ export function Sidebar({
     onSelectConversation ?? conversationsContext?.setActiveId;
   const handleDeleteConversation =
     onDeleteConversation ?? conversationsContext?.deleteConversation;
+  const handleRenameConversation = conversationsContext?.renameConversation;
 
-  const groupedRecents = useMemo(
-    () =>
-      groupConversationsByDate(
-        conversations ?? conversationsContext?.conversations ?? [],
-      ),
+  const allConversations = useMemo(
+    () => conversations ?? conversationsContext?.conversations ?? [],
     [conversations, conversationsContext?.conversations],
   );
+
+  const groupedRecents = useMemo(() => {
+    const query = conversationSearch.trim().toLowerCase();
+    const filtered = query
+      ? allConversations.filter((c) => c.title.toLowerCase().includes(query))
+      : allConversations;
+    return groupConversationsByDate(filtered);
+  }, [allConversations, conversationSearch]);
 
   useEffect(() => {
     if (isMobile && profileMenuOpen) {
@@ -405,6 +415,26 @@ export function Sidebar({
       </nav>
 
       <div className="history-label">Recientes</div>
+      {!collapsed && allConversations.length >= 2 && (
+        <div style={{ padding: "0 10px 6px" }}>
+          <input
+            type="search"
+            value={conversationSearch}
+            onChange={(event) => setConversationSearch(event.target.value)}
+            placeholder="Filtrar chats…"
+            aria-label="Filtrar conversaciones recientes"
+            style={{
+              width: "100%",
+              padding: "5px 9px",
+              fontSize: "0.78rem",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--foreground)",
+            }}
+          />
+        </div>
+      )}
       <nav
         className="history-list chat-history-list"
         aria-label="Historial de conversaciones"
@@ -418,64 +448,146 @@ export function Sidebar({
                 conversation.id === effectiveActiveConversation?.id &&
                 !effectiveActiveConversation?.isDraft;
               const isConfirming = confirmDeleteId === conversation.id;
+              const isRenaming = renamingId === conversation.id;
               return (
                 <div
                   className={`history-row ${isActive ? "active" : ""}`.trim()}
                   key={conversation.id}
                 >
-                  <button
-                    className="history-item"
-                    aria-current={isActive ? "true" : undefined}
-                    onClick={() => {
-                      setConfirmDeleteId(null);
-                      handleSelectConversation?.(conversation.id);
-                      navigate(appRoutes.chat);
-                    }}
-                    title={conversation.title}
-                    type="button"
-                  >
-                    <MessageSquare size={15} />
-                    <span>{conversation.title}</span>
-                  </button>
-                  {isConfirming ? (
-                    <div
-                      className="history-delete-confirm"
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") setConfirmDeleteId(null);
+                  {isRenaming ? (
+                    <form
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 4,
+                        flex: 1,
+                        padding: "2px 4px",
+                      }}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (renameDraft.trim()) {
+                          void handleRenameConversation?.(
+                            conversation.id,
+                            renameDraft.trim(),
+                          );
+                        }
+                        setRenamingId(null);
                       }}
                     >
-                      <button
-                        className="delete-chat confirm"
-                        type="button"
-                        onClick={() => {
-                          setConfirmDeleteId(null);
-                          handleDeleteConversation?.(conversation.id);
+                      <input
+                        type="text"
+                        value={renameDraft}
+                        maxLength={120}
+                        aria-label="Nuevo nombre de conversación"
+                        autoFocus
+                        onChange={(event) => setRenameDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") setRenamingId(null);
                         }}
-                        aria-label={`Confirmar eliminar ${conversation.title}`}
-                        title="Confirmar eliminación"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          padding: "3px 6px",
+                          fontSize: "0.8rem",
+                          borderRadius: "var(--radius-sm)",
+                          border: "1px solid var(--border)",
+                          background: "var(--surface)",
+                          color: "var(--foreground)",
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="delete-chat confirm"
+                        aria-label="Guardar nombre"
+                        title="Guardar"
                       >
                         <Check size={14} />
                       </button>
                       <button
-                        className="delete-chat cancel"
                         type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        aria-label={`Cancelar eliminar ${conversation.title}`}
+                        className="delete-chat cancel"
+                        onClick={() => setRenamingId(null)}
+                        aria-label="Cancelar renombrado"
                         title="Cancelar"
                       >
                         <X size={14} />
                       </button>
-                    </div>
+                    </form>
                   ) : (
-                    <button
-                      className="delete-chat"
-                      type="button"
-                      onClick={() => setConfirmDeleteId(conversation.id)}
-                      aria-label={`Eliminar chat ${conversation.title}`}
-                      title="Eliminar conversación"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <>
+                      <button
+                        className="history-item"
+                        aria-current={isActive ? "true" : undefined}
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          handleSelectConversation?.(conversation.id);
+                          navigate(appRoutes.chat);
+                        }}
+                        title={conversation.title}
+                        type="button"
+                      >
+                        <MessageSquare size={15} />
+                        <span>{conversation.title}</span>
+                      </button>
+                      {isConfirming ? (
+                        <div
+                          className="history-delete-confirm"
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape")
+                              setConfirmDeleteId(null);
+                          }}
+                        >
+                          <button
+                            className="delete-chat confirm"
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              handleDeleteConversation?.(conversation.id);
+                            }}
+                            aria-label={`Confirmar eliminar ${conversation.title}`}
+                            title="Confirmar eliminación"
+                          >
+                            <Check size={14} />
+                          </button>
+                          <button
+                            className="delete-chat cancel"
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            aria-label={`Cancelar eliminar ${conversation.title}`}
+                            title="Cancelar"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          {handleRenameConversation && (
+                            <button
+                              className="delete-chat"
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                setRenamingId(conversation.id);
+                                setRenameDraft(conversation.title);
+                              }}
+                              aria-label={`Renombrar chat ${conversation.title}`}
+                              title="Renombrar conversación"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                          )}
+                          <button
+                            className="delete-chat"
+                            type="button"
+                            onClick={() => setConfirmDeleteId(conversation.id)}
+                            aria-label={`Eliminar chat ${conversation.title}`}
+                            title="Eliminar conversación"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
+                    </>
                   )}
                 </div>
               );

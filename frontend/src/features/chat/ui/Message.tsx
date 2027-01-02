@@ -1,4 +1,7 @@
-import type { Message as ChatMessage } from "@/entities/conversation/model/types.ts";
+import type {
+  Message as ChatMessage,
+  Source,
+} from "@/entities/conversation/model/types.ts";
 import { Badge } from "@/shared/components/Badge/Badge.tsx";
 import { brandSymbolUrl } from "@/shared/components/Brand/Brand.tsx";
 import {
@@ -7,6 +10,7 @@ import {
   Copy,
   FileDown,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from "@/shared/components/Icon";
@@ -21,11 +25,15 @@ export function Message({
   exportDisabled = false,
   message,
   onExportPdf,
+  onRegenerate,
+  onOpenSource,
 }: {
   isExportingPdf?: boolean;
   exportDisabled?: boolean;
   message: ChatMessage;
   onExportPdf?: () => void;
+  onRegenerate?: () => void;
+  onOpenSource?: (source: Source) => void;
 }) {
   const isAssistant = message.role === "assistant";
   const [activeSourceIndex, setActiveSourceIndex] = useState<number | null>(
@@ -140,6 +148,17 @@ export function Message({
               <BookOpen size={15} aria-hidden="true" />
               Lectura
             </button>
+            {onRegenerate && (
+              <button
+                className="message-export-button"
+                type="button"
+                onClick={onRegenerate}
+                title="Regenerar esta respuesta"
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+                Regenerar
+              </button>
+            )}
             {onExportPdf && (
               <button
                 className="message-export-button"
@@ -168,6 +187,14 @@ export function Message({
           activeIndex={activeSourceIndex}
           onClose={() => setActiveSourceIndex(null)}
           onSelectIndex={(index) => setActiveSourceIndex(index)}
+          onOpenSource={
+            onOpenSource
+              ? (src) => {
+                  setActiveSourceIndex(null);
+                  onOpenSource(src);
+                }
+              : undefined
+          }
         />
       </div>
     </article>

@@ -403,6 +403,20 @@ export function DocumentSearchPage({
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
+    const existingDuplicate = (search.documents || []).find(
+      (doc) =>
+        doc.filename.trim().toLowerCase() === file.name.trim().toLowerCase(),
+    );
+    if (
+      existingDuplicate &&
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Ya existe un documento llamado «${existingDuplicate.filename}». Si deseas reemplazarlo manteniendo el historial, cancela y usa «Subir nueva versión» desde el menú del documento.\n\n¿Deseas subirlo igualmente como un documento nuevo?`,
+      )
+    ) {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
     setUploadStatus(
       isConvertibleOfficeOrPdfFile(file)
         ? `Convirtiendo e indexando «${file.name}» localmente…`

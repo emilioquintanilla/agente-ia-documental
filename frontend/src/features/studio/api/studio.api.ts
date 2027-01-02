@@ -136,9 +136,51 @@ export async function listStudioJobs(
   };
 }
 
+export function getStudioArtifact(
+  studioClient: MaybeClient,
+  artifactId: string,
+) {
+  return requireClient(studioClient)<StudioArtifactRecord>(
+    `/api/v1/studio/artifacts/${encodeURIComponent(artifactId)}`,
+    { method: "GET" },
+  );
+}
+
+export function updateStudioArtifactTitle(
+  studioClient: MaybeClient,
+  artifactId: string,
+  title: string,
+) {
+  return requireClient(studioClient)<StudioArtifactRecord>(
+    `/api/v1/studio/artifacts/${encodeURIComponent(artifactId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    },
+  );
+}
+
+export function deleteStudioArtifact(
+  studioClient: MaybeClient,
+  artifactId: string,
+) {
+  return requireClient(studioClient)<{ artifact_id: string; deleted: boolean }>(
+    `/api/v1/studio/artifacts/${encodeURIComponent(artifactId)}`,
+    { method: "DELETE" },
+  );
+}
+
 export function cancelStudioJob(studioClient: MaybeClient, jobId: string) {
   return requireClient(studioClient)<{ job_id: string; cancelled: boolean }>(
     `/api/v1/studio/jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST" },
+  );
+}
+
+export function retryStudioJob(studioClient: MaybeClient, jobId: string) {
+  return requireClient(studioClient)<{ job_id: string; retried: boolean }>(
+    `/api/v1/studio/jobs/${encodeURIComponent(jobId)}/retry`,
     { method: "POST" },
   );
 }

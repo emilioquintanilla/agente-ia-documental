@@ -46,6 +46,8 @@ export function normalizeAuthUser(
     firstName: source.first_name || "",
     lastName: source.last_name || "",
     displayName,
+    lastLogin: source.last_login || null,
+    dateJoined: source.date_joined || null,
     isStaff: Boolean(source.is_staff),
     isSuperuser: Boolean(source.is_superuser),
     groups,

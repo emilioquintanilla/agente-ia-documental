@@ -136,6 +136,69 @@ class StudioRepositoryPg:
         self._session.commit()
         return bool(result.rowcount)
 
+    def retry_job(self, *, job_id: str, tenant_id: str, owner_user_id: str) -> bool:
+        result = self._session.execute(
+            text("""
+                UPDATE studio.studio_jobs
+                SET status = 'PENDING',
+                    step = 'queued',
+                    cancel_requested = FALSE,
+                    error_code = NULL,
+                    error_message = NULL,
+                    updated_at = :now
+                WHERE job_id = :job_id
+                  AND tenant_id = :tenant_id
+                  AND created_by_user_id = :owner_user_id
+                  AND status IN ('FAILED', 'CANCELLED')
+            """),
+            {"job_id": job_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id, "now": datetime.now(UTC)},
+        )
+        self._session.commit()
+        return bool(result.rowcount)
+
+    def update_artifact_title(
+        self,
+        *,
+        artifact_id: str,
+        tenant_id: str,
+        owner_user_id: str,
+        title: str,
+    ) -> dict[str, Any] | None:
+        clean_title = title.strip()[:200]
+        row = self._session.execute(
+            text("""
+                UPDATE studio.artifacts
+                SET title = :title,
+                    updated_at = :now
+                WHERE artifact_id = :artifact_id
+                  AND tenant_id = :tenant_id
+                  AND owner_user_id = :owner_user_id
+                RETURNING artifact_id, collection_id, template_id, title, status, current_version, updated_at
+            """),
+            {
+                "artifact_id": artifact_id,
+                "tenant_id": tenant_id,
+                "owner_user_id": owner_user_id,
+                "title": clean_title,
+                "now": datetime.now(UTC),
+            },
+        ).mappings().first()
+        self._session.commit()
+        return dict(row) if row is not None else None
+
+    def delete_artifact(self, *, artifact_id: str, tenant_id: str, owner_user_id: str) -> bool:
+        result = self._session.execute(
+            text("""
+                DELETE FROM studio.artifacts
+                WHERE artifact_id = :artifact_id
+                  AND tenant_id = :tenant_id
+                  AND owner_user_id = :owner_user_id
+            """),
+            {"artifact_id": artifact_id, "tenant_id": tenant_id, "owner_user_id": owner_user_id},
+        )
+        self._session.commit()
+        return bool(result.rowcount)
+
     def claim_next_pending_job(self) -> dict[str, Any] | None:
         """Atomically claims one PENDING job using PostgreSQL `FOR UPDATE SKIP LOCKED`."""
         row = self._session.execute(

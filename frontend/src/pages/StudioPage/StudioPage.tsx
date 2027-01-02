@@ -16,8 +16,11 @@ import type { Source } from "@/entities/conversation/model/types.ts";
 import {
   cancelStudioJob,
   createStudioArtifact,
+  deleteStudioArtifact,
+  getStudioArtifact,
   listStudioArtifacts,
   listStudioJobs,
+  retryStudioJob,
   type StudioArtifactRecord,
   type StudioJobRecord,
 } from "@/features/studio/api/studio.api.ts";
@@ -41,6 +44,7 @@ import {
   Save,
   Sparkles,
   Table2,
+  Trash2,
 } from "@/shared/components/Icon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -151,6 +155,8 @@ export function StudioPage({ onNavigate }: PageProps) {
   const [docs, setDocs] = useState<SelectableDoc[]>([]);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [titleInput, setTitleInput] = useState("");
+  const [sourceSearch, setSourceSearch] = useState("");
+  const [customInstructions, setCustomInstructions] = useState("");
   const [draftMarkdown, setDraftMarkdown] = useState<string>("");
   const [generatedSources, setGeneratedSources] = useState<Source[]>([]);
   const [resultView, setResultView] = useState<"preview" | "edit">("preview");
@@ -163,6 +169,12 @@ export function StudioPage({ onNavigate }: PageProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const filteredDocs = useMemo(() => {
+    const query = sourceSearch.trim().toLowerCase();
+    if (!query) return docs;
+    return docs.filter((doc) => doc.filename.toLowerCase().includes(query));
+  }, [docs, sourceSearch]);
 
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -229,6 +241,61 @@ export function StudioPage({ onNavigate }: PageProps) {
     );
   }
 
+  async function handleOpenArtifact(art: StudioArtifactRecord) {
+    setError(null);
+    setNotice(null);
+    try {
+      const loaded = await getStudioArtifact(studioClient, art.artifact_id);
+      const body =
+        typeof loaded?.content?.body_md === "string"
+          ? loaded.content.body_md
+          : "";
+      setTitleInput(loaded.title || art.title);
+      if (loaded.template_id) setSelectedTemplate(loaded.template_id);
+      setDraftMarkdown(body);
+      setManuallyEdited(false);
+      setResultView("preview");
+      setActiveTab("generate");
+      setNotice(
+        `Entregable «${loaded.title || art.title}» cargado en el editor.`,
+      );
+    } catch (caught) {
+      setError(
+        toError(caught).message || "No se pudo abrir el entregable guardado.",
+      );
+    }
+  }
+
+  async function handleDeleteArtifact(art: StudioArtifactRecord) {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`¿Eliminar el entregable «${art.title}»?`)
+    ) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteStudioArtifact(studioClient, art.artifact_id);
+      setNotice(`Entregable «${art.title}» eliminado.`);
+      await loadWorkspaceData();
+    } catch (caught) {
+      setError(toError(caught).message || "No se pudo eliminar el entregable.");
+    }
+  }
+
+  async function handleRetryJob(job: StudioJobRecord) {
+    setError(null);
+    setNotice(null);
+    try {
+      await retryStudioJob(studioClient, job.job_id);
+      setNotice("Proceso reencolado correctamente.");
+      await loadWorkspaceData();
+    } catch (caught) {
+      setError(toError(caught).message || "No se pudo reintentar el proceso.");
+    }
+  }
+
   async function handleGenerateDeliverable() {
     if (selectedDocIds.length === 0) {
       setError("Selecciona al menos un documento vigente antes de generar.");
@@ -237,12 +304,16 @@ export function StudioPage({ onNavigate }: PageProps) {
     const tpl =
       DELIVERABLE_TEMPLATES.find((t) => t.id === selectedTemplate) ||
       DELIVERABLE_TEMPLATES[0];
+    const extra = customInstructions.trim();
+    const prompt = extra
+      ? `${tpl.prompt}\n\nInstrucciones adicionales del usuario: ${extra}`
+      : tpl.prompt;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const response = await askExistingDocuments(chatClient, {
-        question: tpl.prompt,
+        question: prompt,
         sessionId: `studio-${selectedTemplate}-${Date.now()}`,
         documentIds: selectedDocIds,
       });
@@ -463,31 +534,49 @@ export function StudioPage({ onNavigate }: PageProps) {
                   archivos en Documentos para crear tu primer entregable.
                 </p>
               ) : (
-                <div className="ui-scroll-box">
-                  {docs.map((doc) => (
-                    <label
-                      key={doc.documentId}
-                      className="ui-check-row studio-doc-row"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedDocIds.includes(doc.documentId)}
-                        onChange={() => toggleDoc(doc.documentId)}
-                      />
-                      <span className="studio-doc-name" title={doc.filename}>
-                        {doc.filename}
-                      </span>
-                      <span
-                        className={`studio-doc-badge ${lifecycleBadgeClass(doc.lifecycleStatus)}`}
+                <>
+                  <input
+                    type="search"
+                    value={sourceSearch}
+                    onChange={(event) => setSourceSearch(event.target.value)}
+                    placeholder="Buscar documento por nombre…"
+                    aria-label="Buscar documento fuente"
+                    style={{
+                      width: "100%",
+                      padding: "7px 10px",
+                      marginBottom: 8,
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--surface-subtle)",
+                      color: "var(--foreground)",
+                    }}
+                  />
+                  <div className="ui-scroll-box">
+                    {filteredDocs.map((doc) => (
+                      <label
+                        key={doc.documentId}
+                        className="ui-check-row studio-doc-row"
                       >
-                        {formatVersionBadge(
-                          doc.versionNumber,
-                          doc.lifecycleStatus,
-                        )}
-                      </span>
-                    </label>
-                  ))}
-                </div>
+                        <input
+                          type="checkbox"
+                          checked={selectedDocIds.includes(doc.documentId)}
+                          onChange={() => toggleDoc(doc.documentId)}
+                        />
+                        <span className="studio-doc-name" title={doc.filename}>
+                          {doc.filename}
+                        </span>
+                        <span
+                          className={`studio-doc-badge ${lifecycleBadgeClass(doc.lifecycleStatus)}`}
+                        >
+                          {formatVersionBadge(
+                            doc.versionNumber,
+                            doc.lifecycleStatus,
+                          )}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </>
               )}
 
               <div className="settings-ai-card-title">
@@ -528,6 +617,17 @@ export function StudioPage({ onNavigate }: PageProps) {
                   value={titleInput}
                   placeholder="Ej. Resumen ejecutivo trimestral"
                   onChange={(e) => setTitleInput(e.target.value)}
+                />
+              </label>
+
+              <label className="ui-field-label">
+                Instrucciones adicionales (opcional)
+                <input
+                  type="text"
+                  value={customInstructions}
+                  maxLength={500}
+                  placeholder="Ej. Enfócate en fechas límite, responsables y excepciones…"
+                  onChange={(e) => setCustomInstructions(e.target.value)}
                 />
               </label>
 
@@ -683,15 +783,39 @@ export function StudioPage({ onNavigate }: PageProps) {
                       key={art.artifact_id}
                       className={
                         highlightedArtifactId === art.artifact_id
-                          ? "ui-selectable-item ui-selectable-item--active"
-                          : undefined
+                          ? "ui-selectable-item ui-selectable-item--active ui-toolbar-row"
+                          : "ui-toolbar-row"
                       }
+                      style={{
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 8,
+                      }}
                     >
-                      <strong>{art.title}</strong> —{" "}
                       <span>
-                        {TEMPLATE_LABELS[art.template_id] || art.template_id}
-                      </span>{" "}
-                      (v{art.version})
+                        <strong>{art.title}</strong> —{" "}
+                        <span>
+                          {TEMPLATE_LABELS[art.template_id] || art.template_id}
+                        </span>{" "}
+                        (v{art.version})
+                      </span>
+                      <div className="ui-toolbar-row" style={{ gap: 6 }}>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void handleOpenArtifact(art)}
+                        >
+                          <Eye size={14} aria-hidden="true" /> Abrir
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void handleDeleteArtifact(art)}
+                          aria-label={`Eliminar entregable ${art.title}`}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </Button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -719,6 +843,17 @@ export function StudioPage({ onNavigate }: PageProps) {
                             }
                           >
                             Cancelar
+                          </Button>
+                        )}
+                        {(job.status === "FAILED" ||
+                          job.status === "CANCELLED") && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void handleRetryJob(job)}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />{" "}
+                            Reintentar
                           </Button>
                         )}
                       </li>

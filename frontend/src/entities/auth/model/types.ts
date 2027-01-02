@@ -19,6 +19,8 @@ export interface AuthUserPayload {
   first_name?: string;
   last_name?: string;
   display_name?: string;
+  last_login?: string | null;
+  date_joined?: string | null;
   is_staff?: boolean;
   is_superuser?: boolean;
   groups?: string[];

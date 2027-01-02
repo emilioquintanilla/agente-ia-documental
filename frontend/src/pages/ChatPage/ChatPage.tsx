@@ -5,7 +5,8 @@ import { useUiPreferences } from "@/app/providers/UiPreferencesProvider.tsx";
 import { appRoutes } from "@/app/router/routes.ts";
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import { hasRealConversationMessages } from "@/entities/conversation/model/conversation.factory.ts";
-import type { Message } from "@/entities/conversation/model/types.ts";
+import type { Message, Source } from "@/entities/conversation/model/types.ts";
+import type { DocumentItem } from "@/entities/document/model/types.ts";
 import {
   formatLifecycleLabel,
   formatVersionBadge,
@@ -19,6 +20,7 @@ import { useAgentExecution } from "@/features/agents/hooks/useAgentExecution.ts"
 import { useChat } from "@/features/chat/hooks/useChat.ts";
 import { buildPersonalizedGreeting } from "@/features/chat/lib/greeting.ts";
 import { useConversations } from "@/features/conversations/hooks/useConversations.ts";
+import { DocumentPreviewModal } from "@/features/document-access/ui/DocumentPreviewModal.tsx";
 import { ExportHistory } from "@/features/document-export/ExportHistory.tsx";
 import { useExports } from "@/features/document-export/useExports.ts";
 import { useDocumentUpload } from "@/features/documents/hooks/useDocumentUpload.ts";
@@ -49,6 +51,7 @@ export function ChatPage({ onNavigate }: PageProps) {
     chatClient,
     conversationClient,
     currentUser,
+    documentAccessClient,
     documentClient,
     documentExportClient,
     documentSearchClient,
@@ -63,6 +66,9 @@ export function ChatPage({ onNavigate }: PageProps) {
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [previewSourceDoc, setPreviewSourceDoc] = useState<DocumentItem | null>(
+    null,
+  );
   const scopeTriggerRef = useRef<HTMLButtonElement>(null);
 
   const {
@@ -203,6 +209,28 @@ export function ChatPage({ onNavigate }: PageProps) {
       answer: message.content,
       sources: message.sources || [],
       metadata: { exported_from: "chat", source_message_index: index },
+    });
+  }
+
+  function handleRegenerateMessage(_message: Message, index: number) {
+    if (!activeConversation) return;
+    const previousUser = [...(activeConversation.messages || [])]
+      .slice(0, index)
+      .reverse()
+      .find((item) => item.role === "user");
+    if (previousUser?.content) {
+      void chat.regenerate(previousUser.content);
+    }
+  }
+
+  function handleOpenSourceDocument(source: Source) {
+    if (!source?.documentId) return;
+    setPreviewSourceDoc({
+      documentId: source.documentId,
+      filename: source.filename || "Documento",
+      status: "PROCESSED",
+      lifecycleStatus: "ACTIVE",
+      versionNumber: 1,
     });
   }
 
@@ -363,6 +391,41 @@ export function ChatPage({ onNavigate }: PageProps) {
           </span>
         </div>
       ) : null}
+      {chat.lifecycleWarnings.length > 0 && (
+        <div className="chat-lifecycle-warning" role="status">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            {chat.lifecycleWarnings.map((warning) => (
+              <span key={warning.documentId} style={{ marginRight: 8 }}>
+                {warning.message ||
+                  `${warning.filename} no está vigente (${formatLifecycleLabel(warning.lifecycleStatus)}).`}
+                {warning.activeDocumentId && (
+                  <button
+                    type="button"
+                    className="chat-scope-reset-btn"
+                    style={{ marginLeft: 8 }}
+                    onClick={() => {
+                      const nextDocs = selectedDocs
+                        .filter((d) => d.documentId !== warning.documentId)
+                        .concat({
+                          documentId: warning.activeDocumentId!,
+                          filename: warning.activeFilename || warning.filename,
+                          status: "PROCESSED",
+                          lifecycleStatus: "ACTIVE",
+                          versionNumber: warning.activeVersionNumber || 1,
+                        });
+                      setSelectedDocuments(nextDocs);
+                      chat.clearLifecycleWarnings();
+                    }}
+                  >
+                    Cambiar a versión vigente
+                  </button>
+                )}
+              </span>
+            ))}
+          </span>
+        </div>
+      )}
     </div>
   );
 
@@ -375,6 +438,7 @@ export function ChatPage({ onNavigate }: PageProps) {
       onOpenFilePicker={documentUpload.openFilePicker}
       onQuestionChange={chat.setQuestion}
       onSubmit={handleComposerSubmit}
+      onStop={chat.isBusy ? chat.stop : undefined}
       onUploadOnly={chat.uploadOnly}
       question={chat.question}
       scopeControl={scopeControl}
@@ -476,6 +540,8 @@ export function ChatPage({ onNavigate }: PageProps) {
               ? handleExportMessagePdf
               : undefined
           }
+          onRegenerateMessage={handleRegenerateMessage}
+          onOpenSource={handleOpenSourceDocument}
           pdfExportState={pdfExports}
           starterComposer={isStarterState ? composerElement : undefined}
           isBusy={chat.isBusy}
@@ -535,6 +601,13 @@ export function ChatPage({ onNavigate }: PageProps) {
           onClearHistory={transfers.clearHistory}
           onClose={() => setTransfersOpen(false)}
           transfers={transfers.transfers}
+        />
+        <DocumentPreviewModal
+          document={previewSourceDoc}
+          documentAccessClient={documentAccessClient}
+          documentClient={documentClient}
+          onDownload={() => {}}
+          onClose={() => setPreviewSourceDoc(null)}
         />
       </main>
     </AppShell>

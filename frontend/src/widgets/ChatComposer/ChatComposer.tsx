@@ -29,6 +29,7 @@ interface ComposerProps {
   disclaimer?: string;
   onDictate: (transcript: string) => void;
   canAttach?: boolean;
+  onStop?: () => void;
 }
 
 export function ChatComposer({
@@ -47,6 +48,7 @@ export function ChatComposer({
   disclaimer,
   onDictate,
   canAttach = true,
+  onStop,
 }: ComposerProps) {
   const dictation = useDictation(onDictate);
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -127,15 +129,27 @@ export function ChatComposer({
             {dictation.listening ? <Square size={17} /> : <Mic size={19} />}
           </button>
         )}
-        <button
-          className="send-button"
-          type="button"
-          onClick={onSubmit}
-          disabled={isBusy || !question.trim()}
-          aria-label="Enviar pregunta"
-        >
-          <Send size={18} />
-        </button>
+        {isBusy && onStop ? (
+          <button
+            className="send-button"
+            type="button"
+            onClick={onStop}
+            aria-label="Detener respuesta"
+            title="Detener generación"
+          >
+            <Square size={16} />
+          </button>
+        ) : (
+          <button
+            className="send-button"
+            type="button"
+            onClick={onSubmit}
+            disabled={isBusy || !question.trim()}
+            aria-label="Enviar pregunta"
+          >
+            <Send size={18} />
+          </button>
+        )}
       </div>
       <p className="composer-help" id="composer-help">
         {disclaimer

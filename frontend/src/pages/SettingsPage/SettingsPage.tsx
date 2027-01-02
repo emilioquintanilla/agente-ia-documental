@@ -267,7 +267,9 @@ function SecuritySection() {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [revokingAll, setRevokingAll] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -301,6 +303,22 @@ function SecuritySection() {
     }
   }
 
+  async function handleLogoutAll() {
+    if (!authClient || revokingAll) return;
+    setRevokingAll(true);
+    setError("");
+    try {
+      await authClient("/api/users/logout-all/", { method: "POST" });
+    } catch {
+      // Continúa con cierre local aunque la revocación remota falle.
+    } finally {
+      setRevokingAll(false);
+      logout();
+    }
+  }
+
+  const passwordInputType = showPasswords ? "text" : "password";
+
   return (
     <>
       <section className="settings-card">
@@ -323,8 +341,9 @@ function SecuritySection() {
             <label htmlFor="settings-old-password">Contraseña actual</label>
             <input
               id="settings-old-password"
-              type="password"
+              type={passwordInputType}
               autoComplete="current-password"
+              maxLength={128}
               value={oldPassword}
               onChange={(event) => setOldPassword(event.target.value)}
               required
@@ -335,8 +354,10 @@ function SecuritySection() {
               <label htmlFor="settings-new-password">Nueva contraseña</label>
               <input
                 id="settings-new-password"
-                type="password"
+                type={passwordInputType}
                 autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
                 value={newPassword}
                 onChange={(event) => setNewPassword(event.target.value)}
                 required
@@ -348,14 +369,33 @@ function SecuritySection() {
               </label>
               <input
                 id="settings-confirm-password"
-                type="password"
+                type={passwordInputType}
                 autoComplete="new-password"
+                minLength={8}
+                maxLength={128}
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 required
               />
             </div>
           </div>
+
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: "0.84rem",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={showPasswords}
+              onChange={(event) => setShowPasswords(event.target.checked)}
+            />
+            <span>Mostrar contraseñas</span>
+          </label>
 
           {error && (
             <p className="inline-error" role="alert">
@@ -395,8 +435,33 @@ function SecuritySection() {
             <span>Correo registrado</span>
             <strong>{currentUser?.email || "Sin correo"}</strong>
           </div>
+          {currentUser?.lastLogin && (
+            <div className="settings-kv-item">
+              <span>Último acceso</span>
+              <strong>{formatDate(currentUser.lastLogin)}</strong>
+            </div>
+          )}
+          {currentUser?.dateJoined && (
+            <div className="settings-kv-item">
+              <span>Cuenta creada</span>
+              <strong>{formatDate(currentUser.dateJoined)}</strong>
+            </div>
+          )}
         </div>
         <div className="settings-actions-row">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={revokingAll}
+            onClick={() => void handleLogoutAll()}
+          >
+            <LogOut size={15} aria-hidden="true" />
+            <span>
+              {revokingAll
+                ? "Cerrando sesiones…"
+                : "Cerrar sesión en todos los dispositivos"}
+            </span>
+          </button>
           <button type="button" className="btn-danger" onClick={() => logout()}>
             <LogOut size={15} aria-hidden="true" />
             <span>Cerrar sesión de forma segura</span>
