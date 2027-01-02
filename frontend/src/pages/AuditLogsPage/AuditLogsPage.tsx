@@ -1,4 +1,5 @@
 import { useAuthContext } from "@/app/providers/AuthProvider.tsx";
+import { appRoutes } from "@/app/router/routes.ts";
 import type { PageProps } from "@/app/router/useAppRouter.ts";
 import {
   fetchAuditLogs,
@@ -12,11 +13,8 @@ import {
   formatLocalAuditDate,
   summarizeAuditMetadata,
 } from "@/features/audit-logs/lib/auditLabels.ts";
+import { listUsers } from "@/features/auth/api/user-management.api.ts";
 import { Button } from "@/shared/components/Button/Button.tsx";
-import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
-import { PageState } from "@/shared/components/PageState.tsx";
-import { toError } from "@/shared/lib/errors.ts";
-import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
 import {
   Download,
   Eye,
@@ -24,9 +22,21 @@ import {
   ShieldAlert,
   X,
 } from "@/shared/components/Icon";
+import { ModalDialog } from "@/shared/components/ModalDialog.tsx";
+import { PageState } from "@/shared/components/PageState.tsx";
+import { toError } from "@/shared/lib/errors.ts";
+import { SettingsCenterLayout } from "@/widgets/SettingsCenterLayout/SettingsCenterLayout.tsx";
 import { useCallback, useDeferredValue, useEffect, useState } from "react";
 
 const PAGE_SIZE = 50;
+
+function readAuditUserFilterFromLocation(): { userId: string; label: string } {
+  if (typeof window === "undefined") return { userId: "", label: "" };
+  const params = new URLSearchParams(window.location.search);
+  const userId = (params.get("user") || params.get("actor") || "").trim();
+  const label = (params.get("label") || "").trim();
+  return { userId, label };
+}
 
 function csvSafeCell(value: unknown): string {
   const raw = String(value ?? "");
@@ -62,10 +72,15 @@ export function buildAuditLogsCsv(rows: AuditLogEntry[]): string {
 
 export function AuditLogsPage({ onNavigate }: PageProps) {
   const { authClient } = useAuthContext();
+  const initialUserFilter = readAuditUserFilterFromLocation();
   const [items, setItems] = useState<AuditLogEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [actionFilter, setActionFilter] = useState("");
   const [customSearch, setCustomSearch] = useState("");
+  const [userFilter, setUserFilter] = useState(initialUserFilter.userId);
+  const [userFilterLabel, setUserFilterLabel] = useState(
+    initialUserFilter.label,
+  );
   const deferredFilter = useDeferredValue(
     customSearch.trim() || actionFilter.trim(),
   );
@@ -74,6 +89,26 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
   const [error, setError] = useState<string | null>(null);
   const [selectedRow, setSelectedRow] = useState<AuditLogEntry | null>(null);
 
+  useEffect(() => {
+    if (!userFilter || userFilterLabel) return;
+    let active = true;
+    listUsers(authClient)
+      .then((loaded) => {
+        if (!active) return;
+        const found = loaded.find((u) => String(u.id) === userFilter);
+        if (found) {
+          const fullName = `${found.firstName} ${found.lastName}`.trim();
+          setUserFilterLabel(fullName || `@${found.username}`);
+        }
+      })
+      .catch(() => {
+        // Conserva respaldo legible si no se puede resolver el nombre del usuario.
+      });
+    return () => {
+      active = false;
+    };
+  }, [authClient, userFilter, userFilterLabel]);
+
   const loadLogs = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
@@ -81,6 +116,7 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
       try {
         const page = await fetchAuditLogs(authClient, {
           action: deferredFilter || undefined,
+          userId: userFilter || undefined,
           limit: PAGE_SIZE,
           offset,
           signal,
@@ -105,7 +141,7 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
         }
       }
     },
-    [authClient, deferredFilter, offset],
+    [authClient, deferredFilter, userFilter, offset],
   );
 
   useEffect(() => {
@@ -113,6 +149,13 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
     void loadLogs(controller.signal);
     return () => controller.abort();
   }, [loadLogs]);
+
+  const handleClearUserFilter = () => {
+    setUserFilter("");
+    setUserFilterLabel("");
+    setOffset(0);
+    onNavigate(appRoutes.auditLogs, true);
+  };
 
   const handleExportCsv = () => {
     const csv = buildAuditLogsCsv(items);
@@ -191,6 +234,37 @@ export function AuditLogsPage({ onNavigate }: PageProps) {
                 minWidth: "180px",
               }}
             />
+
+            {userFilter && (
+              <span
+                className="admin-perm-chip"
+                role="status"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "4px 10px",
+                }}
+              >
+                Usuario: {userFilterLabel || "Cuenta seleccionada"}
+                <button
+                  type="button"
+                  aria-label="Quitar filtro de usuario"
+                  onClick={handleClearUserFilter}
+                  style={{
+                    border: 0,
+                    background: "transparent",
+                    color: "inherit",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: 0,
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </span>
+            )}
           </div>
 
           <div className="ui-toolbar-row">

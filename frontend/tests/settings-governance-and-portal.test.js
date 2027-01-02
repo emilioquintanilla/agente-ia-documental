@@ -18,8 +18,11 @@ import {
   summarizeAuditMetadata,
 } from "../src/features/audit-logs/lib/auditLabels.ts";
 import {
+  computeEffectivePermissionLabels,
   filterTemplatePermissions,
+  formatTenantRoleLabel,
   PERMISSION_CATEGORIES,
+  PERMISSION_LABELS,
   ROLE_TEMPLATES,
 } from "../src/features/tenant-admin/lib/roleTemplates.ts";
 import {
@@ -169,4 +172,36 @@ test("auditLabels translate actions, resources, dates, and structured metadata c
     }),
     "Documento_A.pdf → Documento_B.pdf",
   );
+  assert.equal(
+    formatAuditActionLabel("tenant_user_password_reset"),
+    "Restablecimiento asistido de contraseña",
+  );
+});
+
+test("role labels, Registrar conformidad permission, and effective permissions compute in natural Spanish", () => {
+  assert.equal(PERMISSION_LABELS.sign_documents, "Registrar conformidad");
+  assert.equal(
+    formatTenantRoleLabel("TENANT_ADMIN"),
+    "Administrador de organización",
+  );
+  assert.equal(formatTenantRoleLabel("LEADER"), "Líder de área");
+  assert.equal(formatTenantRoleLabel("USER"), "Usuario");
+
+  const effective = computeEffectivePermissionLabels(
+    "USER",
+    ["grp-aud"],
+    [
+      {
+        groupId: "grp-aud",
+        permissions: ["view_audit_logs", "sign_documents"],
+      },
+      {
+        groupId: "grp-other",
+        permissions: ["manage_ai_settings"],
+      },
+    ],
+  );
+  assert.ok(effective.includes("Registrar conformidad"));
+  assert.ok(effective.includes("Ver auditoría de seguridad"));
+  assert.ok(!effective.includes("Configurar motor IA y conversión"));
 });

@@ -269,6 +269,8 @@ class UserSerializer(serializers.ModelSerializer):
             "is_staff",
             "is_superuser",
             "is_active",
+            "date_joined",
+            "last_login",
             "role",
             "groups",
             "group_names",
@@ -276,6 +278,7 @@ class UserSerializer(serializers.ModelSerializer):
             "permission_ids",
             "permission_names",
         )
+        read_only_fields = ("date_joined", "last_login")
     def validate(self, attrs):
         if "password" in attrs:
             validate_account_password(attrs["password"], attrs, self.instance)
@@ -449,22 +452,47 @@ class TenantMembershipSerializer(TenantScopedSerializer):
 
 
 class TenantUserProvisionSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(required=False, allow_blank=True, max_length=254)
     password = PasswordField(write_only=True, trim_whitespace=False, max_length=128)
     tenant = serializers.PrimaryKeyRelatedField(queryset=Tenant.objects.all())
     area = serializers.PrimaryKeyRelatedField(queryset=TenantArea.objects.all(), required=False, allow_null=True)
     role = serializers.ChoiceField(choices=tuple(TENANT_ROLE_PERMISSIONS))
+    group_ids = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
 
     class Meta:
         model = User
-        fields = ("username", "email", "first_name", "last_name", "password", "tenant", "area", "role")
+        fields = ("username", "email", "first_name", "last_name", "password", "tenant", "area", "role", "group_ids")
+
+    def validate_email(self, value):
+        normalized = (value or "").strip().lower()
+        if len(normalized) > 254:
+            raise serializers.ValidationError("El correo electrónico no puede superar los 254 caracteres.")
+        if normalized and User.objects.filter(email__iexact=normalized).exists():
+            raise serializers.ValidationError("Ya existe una cuenta registrada con ese correo electrónico.")
+        return normalized
 
     def validate(self, attrs):
         unexpected = self.initial_data.keys() - self.fields.keys()
         if unexpected:
             raise serializers.ValidationError({field: "Campo no permitido." for field in sorted(unexpected)})
+        tenant = attrs["tenant"]
         area = attrs.get("area")
-        if area is not None and area.tenant_id != attrs["tenant"].pk:
+        if area is not None and area.tenant_id != tenant.pk:
             raise serializers.ValidationError({"area": "El área debe pertenecer a la empresa seleccionada."})
+        group_ids = attrs.get("group_ids") or []
+        if group_ids:
+            unique_ids = list(dict.fromkeys(str(gid).strip() for gid in group_ids if str(gid).strip()))
+            valid_groups = list(TenantGroup.objects.filter(tenant=tenant, group_id__in=unique_ids))
+            if len(valid_groups) != len(unique_ids):
+                raise serializers.ValidationError(
+                    {"group_ids": "Todos los grupos seleccionados deben pertenecer a la empresa."}
+                )
+            attrs["_resolved_groups"] = valid_groups
         validate_account_password(attrs["password"], attrs)
         return attrs
 
@@ -473,11 +501,73 @@ class TenantUserProvisionSerializer(serializers.ModelSerializer):
         tenant = validated_data.pop("tenant")
         area = validated_data.pop("area", None)
         role = validated_data.pop("role")
+        validated_data.pop("group_ids", None)
+        resolved_groups = validated_data.pop("_resolved_groups", [])
         user = User.objects.create_user(**validated_data)
-        return TenantMembership.objects.create(
+        membership = TenantMembership.objects.create(
             tenant=tenant, area=area, role=role, user_id=str(user.pk),
             created_by_user_id=str(self.context["request"].user.pk),
         )
+        for group in resolved_groups:
+            TenantUserGroup.objects.get_or_create(tenant=tenant, user_id=str(user.pk), group=group)
+        return membership
+
+
+class TenantUserManageSerializer(serializers.Serializer):
+    first_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    last_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    email = serializers.EmailField(required=False, allow_blank=True, max_length=254)
+    role = serializers.ChoiceField(choices=tuple(TENANT_ROLE_PERMISSIONS), required=False)
+    area = serializers.PrimaryKeyRelatedField(
+        queryset=TenantArea.objects.all(), required=False, allow_null=True
+    )
+    is_active = serializers.BooleanField(required=False)
+    group_ids = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        required=False,
+        allow_empty=True,
+    )
+
+    def validate_email(self, value):
+        normalized = (value or "").strip().lower()
+        if len(normalized) > 254:
+            raise serializers.ValidationError("El correo electrónico no puede superar los 254 caracteres.")
+        target_user = self.context.get("target_user")
+        if normalized:
+            qs = User.objects.filter(email__iexact=normalized)
+            if target_user is not None:
+                qs = qs.exclude(pk=target_user.pk)
+            if qs.exists():
+                raise serializers.ValidationError("Ya existe otra cuenta registrada con ese correo electrónico.")
+        return normalized
+
+    def validate(self, attrs):
+        membership = self.context["membership"]
+        if "area" in attrs and attrs["area"] is not None:
+            if attrs["area"].tenant_id != membership.tenant_id:
+                raise serializers.ValidationError({"area": "El área debe pertenecer a la misma organización."})
+        if "group_ids" in attrs:
+            raw_ids = attrs["group_ids"] or []
+            unique_ids = list(dict.fromkeys(str(gid).strip() for gid in raw_ids if str(gid).strip()))
+            valid_groups = list(
+                TenantGroup.objects.filter(tenant_id=membership.tenant_id, group_id__in=unique_ids)
+            )
+            if len(valid_groups) != len(unique_ids):
+                raise serializers.ValidationError(
+                    {"group_ids": "Todos los grupos deben pertenecer a la misma organización."}
+                )
+            attrs["_resolved_groups"] = valid_groups
+            attrs["group_ids"] = unique_ids
+        return attrs
+
+
+class TenantUserResetPasswordSerializer(serializers.Serializer):
+    new_password = PasswordField(write_only=True, min_length=8, max_length=128, trim_whitespace=False)
+
+    def validate(self, attrs):
+        target_user = self.context["target_user"]
+        validate_account_password(attrs["new_password"], {}, target_user, field_name="new_password")
+        return attrs
 
 
 class TenantGroupPermissionSerializer(serializers.ModelSerializer):
@@ -537,8 +627,8 @@ class TenantUserGroupSerializer(TenantScopedSerializer):
 
     class Meta:
         model = TenantUserGroup
-        fields = ("tenant", "user_id", "group", "group_name", "created_at")
-        read_only_fields = ("created_at",)
+        fields = ("user_group_id", "tenant", "user_id", "group", "group_name", "created_at")
+        read_only_fields = ("user_group_id", "created_at")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

@@ -461,4 +461,228 @@ test("PasswordRecovery handles no-SMTP, fragment cleanup, confirm flow, WCAG 2.2
   expect(errors).toEqual([]);
 });
 
+test("Admin user directory supports KPIs, filters, ManageUserModal, assisted reset, readable Audit chip, WCAG 2.2 AA light/dark and 320px/390px", async ({
+  page,
+}) => {
+  const errors = await setupKronDocsMocks(page, { theme: "light" });
+  let lastManagePayload = null;
+  let lastResetPayload = null;
+  let lastAuditQuery = "";
+
+  await page.route("**/test-api/api/users/tenants/", (route) =>
+    route.fulfill({
+      json: [{ tenant_id: "tenant-demo", name: "Empresa de prueba", status: "ACTIVE" }],
+    }),
+  );
+  await page.route("**/test-api/api/users/crud/", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 123,
+          username: "ana.martinez",
+          email: "ana@example.test",
+          first_name: "Ana",
+          last_name: "Martínez",
+          is_active: true,
+          is_superuser: true,
+          date_joined: "2026-10-01T10:00:00Z",
+          last_login: "2027-01-01T15:00:00Z",
+        },
+        {
+          id: 200,
+          username: "sofia.gomez",
+          email: "sofia@example.test",
+          first_name: "Sofía",
+          last_name: "Gómez",
+          is_active: true,
+          is_superuser: false,
+          date_joined: "2026-11-01T10:00:00Z",
+          last_login: null,
+        },
+        {
+          id: 201,
+          username: "mario.inactivo",
+          email: "mario@example.test",
+          first_name: "Mario",
+          last_name: "Ruiz",
+          is_active: false,
+          is_superuser: false,
+          date_joined: "2026-09-01T10:00:00Z",
+          last_login: null,
+        },
+      ],
+    }),
+  );
+  await page.route("**/test-api/api/users/tenant-areas/", (route) =>
+    route.fulfill({
+      json: [{ area_id: "area-ops", tenant: "tenant-demo", name: "Operaciones" }],
+    }),
+  );
+  await page.route("**/test-api/api/users/tenant-groups/", (route) =>
+    route.fulfill({
+      json: [
+        {
+          group_id: "grp-editores",
+          tenant: "tenant-demo",
+          name: "Editores",
+          description: "Edición documental",
+          permission_codes: ["view_documents", "sign_documents"],
+        },
+      ],
+    }),
+  );
+  await page.route("**/test-api/api/users/tenant-memberships/", (route) =>
+    route.fulfill({
+      json: [
+        {
+          membership_id: "mem-123",
+          tenant: "tenant-demo",
+          user_id: "123",
+          area: "area-ops",
+          area_name: "Operaciones",
+          role: "TENANT_ADMIN",
+          status: "ACTIVE",
+        },
+        {
+          membership_id: "mem-200",
+          tenant: "tenant-demo",
+          user_id: "200",
+          area: "area-ops",
+          area_name: "Operaciones",
+          role: "USER",
+          status: "ACTIVE",
+        },
+        {
+          membership_id: "mem-201",
+          tenant: "tenant-demo",
+          user_id: "201",
+          area: null,
+          area_name: null,
+          role: "LEADER",
+          status: "INACTIVE",
+        },
+      ],
+    }),
+  );
+  await page.route("**/test-api/api/users/tenant-user-groups/", (route) =>
+    route.fulfill({
+      json: [
+        {
+          user_group_id: "ug-1",
+          tenant: "tenant-demo",
+          user_id: "200",
+          group: "grp-editores",
+          group_name: "Editores",
+        },
+      ],
+    }),
+  );
+  await page.route("**/test-api/api/users/tenant-memberships/mem-200/manage/", async (route) => {
+    lastManagePayload = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        membership: {
+          membership_id: "mem-200",
+          tenant: "tenant-demo",
+          user_id: "200",
+          role: lastManagePayload.role || "USER",
+          status: lastManagePayload.is_active === false ? "INACTIVE" : "ACTIVE",
+        },
+        group_ids: lastManagePayload.group_ids || [],
+      },
+    });
+  });
+  await page.route(
+    "**/test-api/api/users/tenant-memberships/mem-200/reset-password/",
+    async (route) => {
+      lastResetPayload = route.request().postDataJSON();
+      await route.fulfill({
+        json: { status: "password_updated", detail: "Contraseña restablecida correctamente." },
+      });
+    },
+  );
+  await page.route("**/test-api/api/audit-logs/*", async (route) => {
+    lastAuditQuery = new URL(route.request().url()).search;
+    await route.fulfill({
+      json: {
+        total: 1,
+        limit: 50,
+        offset: 0,
+        items: [
+          {
+            audit_id: "aud-1",
+            tenant_id: "tenant-demo",
+            actor_user_id: "123",
+            action: "tenant_user_updated",
+            resource_type: "user",
+            resource_id: "200",
+            target_user_id: "200",
+            metadata: { role: "LEADER" },
+            created_at: "2027-01-01T16:00:00Z",
+          },
+        ],
+      },
+    });
+  });
+
+  await page.goto("/admin/users");
+  await expect(page.getByRole("heading", { name: "Directorio de usuarios" })).toBeVisible();
+  // No raw TENANT_ADMIN/USER codes shown in directory
+  const directory = page.getByLabel("Directorio de usuarios");
+  await expect(directory).not.toContainText("TENANT_ADMIN");
+  await expect(directory).toContainText("Administrador de organización");
+  await expect(directory).toContainText("Inactivos");
+
+  // WCAG 2.2 AA in light & dark + 320px/390px without horizontal overflow
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((t) => {
+      document.documentElement.dataset.theme = t;
+    }, theme);
+    const axe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(axe.violations).toEqual([]);
+  }
+
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Open ManageUserModal for Sofía Gómez
+  const sofiaRow = page.getByRole("listitem").filter({ hasText: "Sofía Gómez" });
+  await sofiaRow.getByRole("button", { name: "Gestionar" }).click();
+  const dialog = page.getByRole("dialog", { name: /Gestionar usuario · Sofía Gómez/i });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Registrar conformidad");
+
+  // Separate assisted password reset works without closing or touching profile
+  await dialog.getByLabel("Nueva contraseña", { exact: true }).fill("ClaveTemporal#2027");
+  await dialog.getByLabel("Confirmar nueva contraseña").fill("ClaveTemporal#2027");
+  await dialog.getByRole("button", { name: "Restablecer contraseña" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Contraseña restablecida correctamente");
+  expect(lastResetPayload).toEqual({ new_password: "ClaveTemporal#2027" });
+
+  // Save role edit
+  await dialog.getByLabel("Rol en la organización").selectOption("LEADER");
+  await dialog.getByRole("button", { name: "Guardar cambios" }).click();
+  expect(lastManagePayload?.role).toBe("LEADER");
+
+  // Navigate to Audit Logs filtered by Sofía Gómez
+  await sofiaRow.getByRole("button", { name: "Auditoría" }).click();
+  await expect(page.getByRole("heading", { name: "Auditoría de seguridad" })).toBeVisible();
+  expect(lastAuditQuery).toContain("user_id=200");
+  await expect(page.getByRole("status")).toContainText("Usuario: Sofía Gómez");
+
+  // Clearing filter removes user param from URL
+  await page.getByRole("button", { name: "Quitar filtro de usuario" }).click();
+  expect(new URL(page.url()).search).toBe("");
+  expect(errors).toEqual([]);
+});
+
+
 

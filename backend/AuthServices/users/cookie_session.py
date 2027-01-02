@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 from django.conf import settings
+from django.contrib.auth.models import update_last_login
 from django.middleware.csrf import get_token
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -67,6 +68,7 @@ class CookieSessionLoginView(APIView):
         csrf_token = get_token(request)
         audit_auth_event("login_succeeded", channel="cookie", actor_id=getattr(user_obj, "pk", None))
         if user_obj is not None:
+            update_last_login(None, user_obj)
             record_audit_log(
                 action="auth.cookie_login",
                 resource_type="user",

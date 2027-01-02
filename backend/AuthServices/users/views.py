@@ -1,10 +1,11 @@
 from collections.abc import Mapping
 
-from django.contrib.auth.models import Group, Permission, User
 from django.contrib.auth import authenticate
-from django.db import transaction
+from django.contrib.auth.models import Group, Permission, User, update_last_login
+from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 
@@ -36,7 +37,9 @@ from .serializers import (
     TenantMembershipSerializer,
     TenantSerializer,
     TenantUserGroupSerializer,
+    TenantUserManageSerializer,
     TenantUserProvisionSerializer,
+    TenantUserResetPasswordSerializer,
     UserSerializer,
     UserProfileSerializer,
     serialize_user_profile,
@@ -214,6 +217,35 @@ class TenantAreaViewSet(AuditedModelViewSet):
         super().perform_destroy(instance)
 
 
+def _record_admin_audit(
+    request,
+    *,
+    action: str,
+    resource_type: str,
+    resource_id: str | None,
+    tenant_id: str | None,
+    target_user_id: str | int | None,
+    metadata: dict | None = None,
+) -> None:
+    from .audit_logs import record_audit_log
+
+    try:
+        with transaction.atomic():
+            record_audit_log(
+                action=action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                actor_user_id=request.user.pk,
+                tenant_id=tenant_id,
+                target_user_id=target_user_id,
+                ip_address=request.META.get("REMOTE_ADDR"),
+                user_agent=request.META.get("HTTP_USER_AGENT"),
+                metadata=metadata or {},
+            )
+    except DatabaseError:
+        pass
+
+
 @extend_schema(tags=['Membresias'])
 @relation_conflict_schema(TenantMembershipSerializer)
 class TenantMembershipViewSet(AuditedModelViewSet):
@@ -234,7 +266,298 @@ class TenantMembershipViewSet(AuditedModelViewSet):
         if not request.user.is_superuser and tenant_id not in tenant_admin_ids(request.user):
             raise PermissionDenied("No tienes permisos para crear usuarios en esta empresa.")
         membership = serializer.save()
+        _record_admin_audit(
+            request,
+            action="tenant_user_provisioned",
+            resource_type="user",
+            resource_id=str(membership.user_id),
+            tenant_id=membership.tenant_id,
+            target_user_id=membership.user_id,
+            metadata={"role": membership.role, "area_id": membership.area_id},
+        )
         return Response(TenantMembershipSerializer(membership).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        request=TenantUserManageSerializer,
+        responses={
+            200: inline_serializer(
+                name="TenantUserManageResponse",
+                fields={
+                    "user": UserSerializer(),
+                    "membership": TenantMembershipSerializer(),
+                    "group_ids": serializers.ListField(child=serializers.CharField()),
+                },
+            ),
+            400: OpenApiResponse(description="Datos inválidos o regla de seguridad administrativa"),
+            403: OpenApiResponse(description="Sin permisos para gestionar esta cuenta"),
+            404: OpenApiResponse(description="Membresía no encontrada"),
+        },
+    )
+    @method_decorator(never_cache)
+    @action(detail=True, methods=["patch"], url_path="manage", serializer_class=TenantUserManageSerializer)
+    @transaction.atomic
+    def manage(self, request, pk=None):
+        membership = (
+            self.get_queryset()
+            .select_for_update(of=("self",))
+            .filter(pk=pk)
+            .first()
+        )
+        if membership is None:
+            return Response({"detail": "Membresía no encontrada."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not str(membership.user_id).isdigit():
+            return Response({"detail": "Cuenta de usuario no válida."}, status=status.HTTP_404_NOT_FOUND)
+
+        target_user = User.objects.select_for_update().filter(pk=int(membership.user_id)).first()
+        if target_user is None:
+            return Response({"detail": "Usuario no encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+        actor_is_super = bool(request.user.is_superuser)
+        actor_is_tenant_admin = actor_is_super or membership.tenant_id in tenant_admin_ids(request.user)
+        if not actor_is_tenant_admin:
+            raise PermissionDenied("No tienes permisos para gestionar usuarios en esta organización.")
+        if target_user.is_superuser and not actor_is_super:
+            raise PermissionDenied("No tienes permisos para modificar una cuenta superadministradora.")
+
+        serializer = TenantUserManageSerializer(
+            data=request.data,
+            context={"membership": membership, "target_user": target_user, "request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        validated = serializer.validated_data
+
+        is_self = str(request.user.pk) == str(target_user.pk)
+        new_role = validated.get("role", membership.role)
+        new_active = validated.get("is_active")
+
+        if not actor_is_tenant_admin and (new_role == "TENANT_ADMIN" or membership.role == "TENANT_ADMIN"):
+            raise PermissionDenied("Solo un administrador de organización puede gestionar roles administrativos.")
+
+        if is_self and new_active is False:
+            raise serializers.ValidationError({"is_active": "No puedes desactivar tu propia cuenta."})
+
+        if (
+            membership.role == "TENANT_ADMIN"
+            and membership.status == "ACTIVE"
+            and (new_role != "TENANT_ADMIN" or new_active is False)
+        ):
+            other_admin_user_ids = list(
+                TenantMembership.objects.filter(
+                    tenant_id=membership.tenant_id,
+                    role="TENANT_ADMIN",
+                    status="ACTIVE",
+                )
+                .exclude(pk=membership.pk)
+                .values_list("user_id", flat=True)
+            )
+            active_other_admins = User.objects.filter(
+                pk__in=[int(uid) for uid in other_admin_user_ids if str(uid).isdigit()],
+                is_active=True,
+            ).exists()
+            if not active_other_admins:
+                field = "role" if new_role != "TENANT_ADMIN" else "is_active"
+                raise serializers.ValidationError(
+                    {field: "Debe permanecer al menos un administrador activo en la organización."}
+                )
+
+        profile_changed_fields = []
+        for field in ("first_name", "last_name", "email"):
+            if field in validated and getattr(target_user, field) != validated[field]:
+                setattr(target_user, field, validated[field])
+                profile_changed_fields.append(field)
+
+        membership_changed = False
+        previous_role = membership.role
+        previous_area_id = membership.area_id
+        previous_status = membership.status
+        previous_user_active = target_user.is_active
+
+        if "role" in validated and membership.role != validated["role"]:
+            membership.role = validated["role"]
+            membership_changed = True
+        if "area" in validated:
+            next_area = validated["area"]
+            next_area_id = next_area.pk if next_area is not None else None
+            if membership.area_id != next_area_id:
+                membership.area = next_area
+                membership_changed = True
+
+        status_changed = False
+        if new_active is False:
+            if membership.status != "INACTIVE":
+                membership.status = "INACTIVE"
+                membership_changed = True
+                status_changed = True
+            has_other_active_memberships = (
+                TenantMembership.objects.filter(
+                    user_id=str(target_user.pk),
+                    status="ACTIVE",
+                    tenant__status="ACTIVE",
+                )
+                .exclude(pk=membership.pk)
+                .exists()
+            )
+            if not has_other_active_memberships and not target_user.is_superuser and target_user.is_active:
+                target_user.is_active = False
+                profile_changed_fields.append("is_active")
+                status_changed = True
+        elif new_active is True:
+            if membership.status != "ACTIVE":
+                membership.status = "ACTIVE"
+                membership_changed = True
+                status_changed = True
+            if not target_user.is_active:
+                target_user.is_active = True
+                profile_changed_fields.append("is_active")
+                status_changed = True
+
+        if profile_changed_fields:
+            target_user.save(update_fields=list(dict.fromkeys(profile_changed_fields)))
+        if membership_changed:
+            membership.updated_at = timezone.now()
+            membership.save(update_fields=["role", "area", "status", "updated_at"])
+
+        groups_changed = False
+        current_group_ids = list(
+            TenantUserGroup.objects.filter(
+                tenant_id=membership.tenant_id, user_id=str(target_user.pk)
+            ).values_list("group_id", flat=True)
+        )
+        if "group_ids" in validated:
+            desired_groups = validated.get("_resolved_groups", [])
+            desired_ids = [g.group_id for g in desired_groups]
+            if set(desired_ids) != set(current_group_ids):
+                TenantUserGroup.objects.filter(
+                    tenant_id=membership.tenant_id, user_id=str(target_user.pk)
+                ).exclude(group_id__in=desired_ids).delete()
+                existing_set = set(current_group_ids)
+                for group in desired_groups:
+                    if group.group_id not in existing_set:
+                        TenantUserGroup.objects.create(
+                            tenant_id=membership.tenant_id,
+                            user_id=str(target_user.pk),
+                            group=group,
+                        )
+                groups_changed = True
+                current_group_ids = desired_ids
+
+        non_status_profile_fields = [f for f in profile_changed_fields if f != "is_active"]
+        if non_status_profile_fields or previous_role != membership.role or previous_area_id != membership.area_id:
+            _record_admin_audit(
+                request,
+                action="tenant_user_updated",
+                resource_type="user",
+                resource_id=str(target_user.pk),
+                tenant_id=membership.tenant_id,
+                target_user_id=target_user.pk,
+                metadata={
+                    "changed_fields": non_status_profile_fields,
+                    "role": membership.role,
+                    "previous_role": previous_role,
+                    "area_id": membership.area_id,
+                },
+            )
+        if status_changed:
+            _record_admin_audit(
+                request,
+                action="tenant_user_status_changed",
+                resource_type="user",
+                resource_id=str(target_user.pk),
+                tenant_id=membership.tenant_id,
+                target_user_id=target_user.pk,
+                metadata={
+                    "previous_status": previous_status,
+                    "status": membership.status,
+                    "previous_is_active": previous_user_active,
+                    "is_active": target_user.is_active,
+                },
+            )
+        if groups_changed:
+            _record_admin_audit(
+                request,
+                action="tenant_user_groups_updated",
+                resource_type="user",
+                resource_id=str(target_user.pk),
+                tenant_id=membership.tenant_id,
+                target_user_id=target_user.pk,
+                metadata={"group_ids": current_group_ids},
+            )
+
+        return Response(
+            {
+                "user": UserSerializer(target_user).data,
+                "membership": TenantMembershipSerializer(membership).data,
+                "group_ids": current_group_ids,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        request=TenantUserResetPasswordSerializer,
+        responses={
+            200: inline_serializer(
+                name="TenantUserResetPasswordResponse",
+                fields={"status": serializers.CharField(), "detail": serializers.CharField()},
+            ),
+            400: OpenApiResponse(description="Contraseña no cumple política de seguridad"),
+            403: OpenApiResponse(description="Sin permisos para restablecer contraseña"),
+            404: OpenApiResponse(description="Membresía no encontrada"),
+        },
+    )
+    @method_decorator(never_cache)
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="reset-password",
+        serializer_class=TenantUserResetPasswordSerializer,
+    )
+    @transaction.atomic
+    def reset_password(self, request, pk=None):
+        membership = (
+            self.get_queryset()
+            .select_for_update(of=("self",))
+            .filter(pk=pk)
+            .first()
+        )
+        if membership is None or not str(membership.user_id).isdigit():
+            return Response({"detail": "Membresía no encontrada."}, status=status.HTTP_404_NOT_FOUND)
+
+        target_user = User.objects.select_for_update().filter(pk=int(membership.user_id)).first()
+        if target_user is None:
+            return Response({"detail": "Usuario no encontrado."}, status=status.HTTP_404_NOT_FOUND)
+
+        actor_is_super = bool(request.user.is_superuser)
+        if not actor_is_super and membership.tenant_id not in tenant_admin_ids(request.user):
+            raise PermissionDenied("No tienes permisos para restablecer contraseñas en esta organización.")
+        if target_user.is_superuser and not actor_is_super:
+            raise PermissionDenied("No tienes permisos para restablecer la contraseña de un superadministrador.")
+
+        serializer = TenantUserResetPasswordSerializer(
+            data=request.data,
+            context={"target_user": target_user, "request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        target_user.set_password(serializer.validated_data["new_password"])
+        target_user.save(update_fields=["password"])
+
+        audit_auth_event("tenant_user_password_reset", actor_id=request.user.pk, target_user_id=target_user.pk)
+        _record_admin_audit(
+            request,
+            action="tenant_user_password_reset",
+            resource_type="user",
+            resource_id=str(target_user.pk),
+            tenant_id=membership.tenant_id,
+            target_user_id=target_user.pk,
+            metadata={"assisted_by_admin": True},
+        )
+        return Response(
+            {
+                "status": "password_updated",
+                "detail": "Contraseña restablecida correctamente. Las sesiones previas del usuario fueron revocadas.",
+            },
+            status=status.HTTP_200_OK,
+        )
 
     def get_queryset(self):
         queryset = TenantMembership.objects.select_related("tenant", "area").order_by("tenant__name", "role", "user_id")
@@ -359,6 +682,7 @@ class LoginView(APIView):
         user = authenticate(username=username, password=password)
 
         if user:
+            update_last_login(None, user)
             refresh = MyTokenObtainPairSerializer.get_token(user)
             response = Response({
                 'access': str(refresh.access_token),

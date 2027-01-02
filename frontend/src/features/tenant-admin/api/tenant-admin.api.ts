@@ -48,6 +48,8 @@ interface TenantGroupDto {
   permissions?: string[];
 }
 interface TenantUserGroupDto {
+  user_group_id?: string;
+  id?: string;
   tenant?: string;
   tenant_id?: string;
   user_id?: string;
@@ -133,6 +135,7 @@ export function normalizeTenantGroup(group: TenantGroupDto = {}) {
 
 export function normalizeTenantUserGroup(row: TenantUserGroupDto = {}) {
   return {
+    userGroupId: row.user_group_id || row.id || "",
     tenantId: row.tenant || row.tenant_id || "",
     userId: String(row.user_id || ""),
     groupId: row.group || row.group_id || "",
@@ -207,23 +210,28 @@ export function provisionTenantUser(
     password: string;
     areaId?: string;
     role: string;
+    groupIds?: string[];
   },
 ) {
+  const payload: Record<string, unknown> = {
+    tenant: form.tenantId,
+    username: form.username,
+    email: form.email,
+    first_name: form.firstName,
+    last_name: form.lastName,
+    password: form.password,
+    area: form.areaId || null,
+    role: form.role,
+  };
+  if (form.groupIds && form.groupIds.length > 0) {
+    payload.group_ids = form.groupIds;
+  }
   return requireClient(apiClient)<Parameters<typeof normalizeMembership>[0]>(
     "/api/users/tenant-memberships/provision/",
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tenant: form.tenantId,
-        username: form.username,
-        email: form.email,
-        first_name: form.firstName,
-        last_name: form.lastName,
-        password: form.password,
-        area: form.areaId || null,
-        role: form.role,
-      }),
+      body: JSON.stringify(payload),
     },
   ).then(normalizeMembership);
 }
@@ -245,6 +253,55 @@ export function updateTenantMembership(
       }),
     },
   ).then(normalizeMembership);
+}
+
+export interface ManageTenantUserPayload {
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  role?: string;
+  areaId?: string | null;
+  isActive?: boolean;
+  groupIds?: string[];
+}
+
+export function manageTenantUser(
+  apiClient: MaybeClient,
+  membershipId: string,
+  form: ManageTenantUserPayload,
+) {
+  const body: Record<string, unknown> = {};
+  if (form.firstName !== undefined) body.first_name = form.firstName;
+  if (form.lastName !== undefined) body.last_name = form.lastName;
+  if (form.email !== undefined) body.email = form.email;
+  if (form.role !== undefined) body.role = form.role;
+  if (form.areaId !== undefined) body.area = form.areaId || null;
+  if (form.isActive !== undefined) body.is_active = form.isActive;
+  if (form.groupIds !== undefined) body.group_ids = form.groupIds;
+
+  return requireClient(apiClient)<{
+    membership: MembershipDto;
+    group_ids: string[];
+  }>(`/api/users/tenant-memberships/${membershipId}/manage/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function resetTenantUserPassword(
+  apiClient: MaybeClient,
+  membershipId: string,
+  newPassword: string,
+) {
+  return requireClient(apiClient)<{ status: string; detail: string }>(
+    `/api/users/tenant-memberships/${membershipId}/reset-password/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_password: newPassword }),
+    },
+  );
 }
 
 export function listTenantGroups(apiClient: MaybeClient) {
